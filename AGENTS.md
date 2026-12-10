@@ -15,10 +15,10 @@ webp`). Built on `@novitora/sdk`, with commander for the command line and tinygl
 - Exit codes are a contract: 0 every file converted, 1 a file or request failed, 2 the command line was wrong.
 - Paths go to stdout, one per line; messages, warnings and errors go to stderr, so the output can be piped.
 - Never overwrite a file without `--overwrite`, and never let two inputs write the same output.
-- `npm-shrinkwrap.json` pins the whole dependency tree for everyone who installs or runs the CLI; update it with
-  `npm install` and commit it with the change. It is first made with `npm install`, then `npm shrinkwrap`, which
-  needs `@novitora/sdk` on npm, so the first push of this repository waits for the SDK's first release;
-  `npm run pack:check` and CI fail without it.
+- `package-lock.json` is committed and used by `npm ci --ignore-scripts`; direct runtime dependencies are pinned to
+  exact versions in `package.json`. `scripts/make-shrinkwrap.mjs` derives a production-only `npm-shrinkwrap.json`
+  (recording the resolved runtime tree with devDependencies stripped) at pack/release time; never commit
+  `npm-shrinkwrap.json` at the repo root because it shadows `package-lock.json` and breaks `npm ci`.
 - The repository's version stays `0.0.0-development`; `scripts/set-version.mjs` sets the real one at release.
 - Conventional Commits; a `feat` or `fix` on `main` releases (`.releaserc.json`, `.github/workflows/release.yml`).
   `novitora/novitora-convert-action` pins an exact CLI version: bump its `cli-version` after a release.

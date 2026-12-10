@@ -3,7 +3,7 @@
 // Packs the CLI as npm would publish it, checks the file list, then installs the tarball into an empty
 // project and runs the `novitora` binary from it. Fails loudly on anything missing or extra.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,16 +14,27 @@ const fail = (message) => {
 const run = (cmd, args, cwd) =>
   execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 
+const generatedShrinkwrap = !existsSync("npm-shrinkwrap.json");
+if (generatedShrinkwrap) {
+  run("node", ["scripts/make-shrinkwrap.mjs"]);
+}
+
 const scratch = mkdtempSync(join(tmpdir(), "novitora-cli-pack-"));
 try {
   const [packed] = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", scratch]));
   const files = packed.files.map((f) => f.path).sort();
 
   if (!files.includes("npm-shrinkwrap.json")) {
-    fail(
-      "npm-shrinkwrap.json is missing: it pins @novitora/sdk and every other dependency for npx and the GitHub " +
-        "Action. Run `npm install`, then `npm shrinkwrap` (with @novitora/sdk on npm), and commit npm-shrinkwrap.json.",
-    );
+    fail("npm-shrinkwrap.json is missing from the packed tarball");
+  }
+  const tarballPath = join(scratch, packed.filename);
+  const shrinkwrap = JSON.parse(run("tar", ["-xOzf", tarballPath, "package/npm-shrinkwrap.json"]));
+  const devEntries = Object.entries(shrinkwrap.packages ?? {}).filter(([k, v]) => k !== "" && v.dev);
+  if (devEntries.length > 0 || shrinkwrap.packages?.[""]?.devDependencies) {
+    fail(`npm-shrinkwrap.json contains dev dependencies (${devEntries.length} entries)`);
+  }
+  if (!shrinkwrap.packages?.["node_modules/@novitora/sdk"]?.version) {
+    fail("npm-shrinkwrap.json does not pin @novitora/sdk");
   }
   const required = ["LICENSE", "README.md", "package.json", "dist/cli.js", "dist/index.js", "dist/index.d.ts"];
   for (const path of required) if (!files.includes(path)) fail(`${path} is missing from the package`);
@@ -38,7 +49,7 @@ try {
   const project = join(scratch, "project");
   run("mkdir", ["-p", project]);
   writeFileSync(join(project, "package.json"), '{ "name": "pack-check", "private": true }\n');
-  run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", join(scratch, packed.filename)], project);
+  run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", tarballPath], project);
 
   const bin = join(project, "node_modules", ".bin", "novitora");
   const version = run(bin, ["--version"], project).trim();
@@ -51,4 +62,5 @@ try {
   );
 } finally {
   rmSync(scratch, { recursive: true, force: true });
+  if (generatedShrinkwrap) rmSync("npm-shrinkwrap.json", { force: true });
 }

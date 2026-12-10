@@ -7,7 +7,7 @@
     [
       "@semantic-release/exec",
       {
-        "prepareCmd": "node scripts/set-version.mjs ${nextRelease.version} && npm run build && npm run pack:check && mkdir -p release && npm pack --pack-destination release",
+        "prepareCmd": "node scripts/set-version.mjs ${nextRelease.version} && npm run build && node scripts/make-shrinkwrap.mjs && npm run pack:check && mkdir -p release && npm pack --pack-destination release",
         "publishCmd": "echo \"version=${nextRelease.version}\" >> \"$GITHUB_OUTPUT\""
       }
     ],
