@@ -1,0 +1,62 @@
+{
+  "name": "novitora",
+  "version": "0.0.0-development",
+  "description": "Convert files from the command line with the Novitora API: documents, images, audio, video and more.",
+  "keywords": [
+    "novitora",
+    "cli",
+    "file conversion",
+    "convert",
+    "pdf",
+    "image",
+    "video",
+    "audio"
+  ],
+  "homepage": "https://novitora.com/docs/api",
+  "bugs": "https://github.com/novitora/novitora-cli/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/novitora/novitora-cli.git"
+  },
+  "license": "MIT",
+  "author": "Uptraff Ltd <api@novitora.com>",
+  "type": "module",
+  "bin": {
+    "novitora": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json && chmod +x dist/cli.js",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p test/tsconfig.json",
+    "test": "vitest run",
+    "test:live": "npm run build && vitest run --config vitest.live.config.ts",
+    "pack:check": "node scripts/pack-check.mjs"
+  },
+  "dependencies": {
+    "@novitora/sdk": "^1.0.0",
+    "commander": "^15.1.0",
+    "tinyglobby": "^0.2.17"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "^24.10.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
