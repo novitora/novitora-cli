@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
+// MIT applies to this client code only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 // Usage: npm run build && node scripts/pack-check.mjs
 // Packs the CLI as npm would publish it, checks the file list, then installs the tarball into an empty
 // project and runs the `novitora` binary from it. Fails loudly on anything missing or extra.
@@ -36,10 +39,18 @@ try {
   if (!shrinkwrap.packages?.["node_modules/@novitora/sdk"]?.version) {
     fail("npm-shrinkwrap.json does not pin @novitora/sdk");
   }
-  const required = ["LICENSE", "README.md", "package.json", "dist/cli.js", "dist/index.js", "dist/index.d.ts"];
+  const required = [
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "package.json",
+    "dist/cli.js",
+    "dist/index.js",
+    "dist/index.d.ts",
+  ];
   for (const path of required) if (!files.includes(path)) fail(`${path} is missing from the package`);
   const stray = files.filter(
-    (path) => !/^(LICENSE|README\.md|package\.json|npm-shrinkwrap\.json|dist\/.+)$/.test(path),
+    (path) => !/^(LICENSE|NOTICE|README\.md|package\.json|npm-shrinkwrap\.json|dist\/.+)$/.test(path),
   );
   if (stray.length) fail(`files that should not ship: ${stray.join(", ")}`);
   if (files.some((path) => path.endsWith(".map"))) fail("source maps are in the package");

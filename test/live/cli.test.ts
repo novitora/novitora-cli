@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
+// MIT applies to this client code only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 // Runs the built CLI against the production API, as a user would. Needs NOVITORA_API_KEY; run with
 // `npm run test:live`, which builds first.
 import { execFile } from "node:child_process";
