@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
-// MIT applies to this client code only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
+// MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 // Usage:
 //   node scripts/check-headers.mjs --check   fail unless every source file carries the canonical SPDX/copyright header
 //   node scripts/check-headers.mjs --write   idempotently insert missing headers into authored source files
@@ -76,16 +76,32 @@ function hasHeaderAtTop(content, block) {
   return normalized.startsWith(`${block}\n`) || normalized === block;
 }
 
-function insertHeader(content, block) {
+function stripExistingHeader(rest, prefix) {
+  const spdxPrefix = `${prefix}SPDX-License-Identifier:`;
+  if (!rest.startsWith(spdxPrefix)) return rest;
+  const lines = rest.split("\n");
+  let idx = 1;
+  while (
+    idx < lines.length &&
+    (lines[idx].startsWith(`${prefix}Copyright (c) `) || lines[idx].startsWith(`${prefix}MIT applies to `))
+  ) {
+    idx += 1;
+  }
+  return lines.slice(idx).join("\n");
+}
+
+function insertHeader(content, block, relPath) {
+  const prefix = commentPrefixFor(relPath);
   const normalized = content.replace(/\r\n/g, "\n");
   if (normalized.startsWith("#!")) {
     const nl = normalized.indexOf("\n");
     if (nl === -1) return `${normalized}\n${block}\n`;
     const shebang = normalized.slice(0, nl + 1);
-    const rest = normalized.slice(nl + 1);
+    const rest = stripExistingHeader(normalized.slice(nl + 1), prefix);
     return `${shebang}${block}\n${rest}`;
   }
-  return `${block}\n${normalized}`;
+  const rest = stripExistingHeader(normalized, prefix);
+  return `${block}\n${rest}`;
 }
 
 const args = new Set(process.argv.slice(2));
@@ -100,7 +116,7 @@ for (const rel of files) {
   const block = expectedBlock(rel);
   if (hasHeaderAtTop(content, block)) continue;
   if (writeMode) {
-    writeFileSync(abs, insertHeader(content, block), "utf8");
+    writeFileSync(abs, insertHeader(content, block, rel), "utf8");
     updated.push(rel);
   } else {
     missing.push(rel);
