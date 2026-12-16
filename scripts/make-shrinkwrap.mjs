@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
+// MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 // Usage: node scripts/make-shrinkwrap.mjs
 // Derives a production-only npm-shrinkwrap.json from package-lock.json and package.json, recording the resolved
 // runtime tree with devDependencies stripped so consumer installs do not pull dev tools (npm/cli#4323). Direct
