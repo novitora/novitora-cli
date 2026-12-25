@@ -120,7 +120,7 @@ a [Python library](https://pypi.org/project/novitora/).
 
 ## Support
 
-Questions and bugs: [GitHub issues](https://github.com/novitora/novitora-cli/issues) or api@novitora.com.
+Questions and bugs: [GitHub issues](https://github.com/novitora/novitora-cli/issues) or the [help page](https://novitora.com/docs/api/help).
 Security reports: see [SECURITY.md](SECURITY.md).
 
 ## License
