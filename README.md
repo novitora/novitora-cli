@@ -1,5 +1,10 @@
 # novitora
 
+> [!IMPORTANT]
+> The beta preview of the Novitora API has ended. Calls answer 404 until the new version of the API opens, and that
+> version will need a new API key. We are preparing a release of this command-line tool for it. The
+> [API changelog](https://novitora.com/docs/api/changelog) says what has ended.
+
 [![npm](https://img.shields.io/npm/v/novitora)](https://www.npmjs.com/package/novitora)
 
 Convert files from the command line with the [Novitora API](https://novitora.com/docs/api): documents, images, audio,
