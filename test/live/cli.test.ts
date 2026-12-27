@@ -1,45 +1,74 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
-// Runs the built CLI against the production API, as a user would. Needs NOVITORA_API_KEY; run with
-// `npm run test:live`, which builds first.
-import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
-const fixture = new URL("../fixtures/sample.png", import.meta.url).pathname;
-const exec = promisify(execFile);
+// Runs the built command line as a user would. It needs NOVITORA_API_KEY; a test key is enough and costs nothing,
+// because every file here is one of the public samples. NOVITORA_BASE_URL points it at another address.
+const PROGRAM = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
+const sample = (name: string) => `https://novitora.com/samples/${name}`;
+let dir: string;
+beforeAll(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "novitora-cli-live-")));
+  const response = await fetch(process.env.NOVITORA_SAMPLE_PDF ?? sample("offer.pdf"));
+  await writeFile(join(dir, "offer.pdf"), new Uint8Array(await response.arrayBuffer()));
+});
+afterAll(() => rm(dir, { recursive: true, force: true }));
 
-describe.runIf(process.env.NOVITORA_API_KEY)("the novitora command on production", () => {
-  it("converts sample.png to WebP next to the input", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "novitora-cli-live-"));
-    try {
-      await copyFile(fixture, join(dir, "sample.png"));
-      const { stdout } = await exec(process.execPath, [cli, "convert", "sample.png", "--to", "webp"], { cwd: dir });
-      expect(stdout.trim()).toBe(join(dir, "sample.webp"));
-      const bytes = await readFile(join(dir, "sample.webp"));
-      expect(bytes.subarray(0, 4).toString("latin1")).toBe("RIFF");
-      expect(bytes.subarray(8, 12).toString("latin1")).toBe("WEBP");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+const cli = (line: string, env: Record<string, string> = {}) =>
+  new Promise<{ exit: unknown; out: string; err: string }>((resolve) =>
+    execFile(
+      process.execPath,
+      [PROGRAM, ...line.split(" ")],
+      { cwd: dir, env: { ...process.env, ...env } },
+      (error, out, err) => resolve({ exit: error ? error.code : 0, out, err }),
+    ),
+  );
+
+describe.concurrent("live", () => {
+  it("converts a link and saves the result", async () => {
+    const { exit, out } = await cli(`convert ${sample("invoice.docx")} --to pdf`);
+    expect({ exit, out }).toEqual({ exit: 0, out: `${join(dir, "invoice.pdf")}\n` });
+    expect((await readFile(join(dir, "invoice.pdf"))).subarray(0, 5).toString()).toBe("%PDF-");
   });
 
-  it("lists formats without a key", async () => {
-    const { stdout } = await exec(process.execPath, [cli, "formats", "--from", "png", "--to", "webp"], {
-      env: { ...process.env, NOVITORA_API_KEY: "" },
-    });
-    expect(stdout).toContain("png -> webp");
+  it("goes on after it was stopped in the middle of a folder, and makes no job twice", async () => {
+    // Equal files with different names are different work.
+    const names = [1, 2, 3, 4].map((at) => `${crypto.randomUUID()}-${at}.pdf`);
+    await mkdir(join(dir, "in"));
+    for (const name of names) await copyFile(join(dir, "offer.pdf"), join(dir, "in", name));
+    const line = "run compress-pdf in --out out";
+    const first = spawn(process.execPath, [PROGRAM, ...line.split(" "), "--concurrency", "2"], { cwd: dir });
+    first.stdout.once("data", () => first.kill("SIGINT"));
+    expect(await new Promise((resolve) => first.once("exit", resolve))).toBe(130);
+    expect((await readdir(join(dir, "out"))).length).toBeLessThan(4);
+    const second = await cli(line);
+    expect({ exit: second.exit, files: second.out.trim().split("\n").length }).toEqual({ exit: 0, files: 4 });
+    expect((await readdir(join(dir, "out"))).sort()).toEqual([...names].sort());
+    const jobs = JSON.parse((await cli("jobs list --tool compress-pdf --limit 100 --json")).out);
+    const made = jobs.flatMap((job: { inputs: { name: string }[] }) => job.inputs.map((one) => one.name));
+    expect(made.filter((name: string) => names.includes(name)).sort()).toEqual([...names].sort());
   });
 
-  it("names a wrong key and exits 1", async () => {
-    const failed = exec(process.execPath, [cli, "convert", fixture, "--to", "webp", "--out", tmpdir()], {
-      env: { ...process.env, NOVITORA_API_KEY: "ak_not_a_real_key" },
-    });
-    await expect(failed).rejects.toMatchObject({ code: 1 });
+  it("prints what a tool finds out", async () => {
+    // The same work would give the job of the last run, and somebody can have deleted that.
+    expect(JSON.parse((await cli("run file-info offer.pdf --again")).out)).toMatchObject({ format: "pdf" });
+  });
+
+  it("lists tools and formats without a key", async () => {
+    const env = { NOVITORA_API_KEY: "" };
+    expect((await cli("formats --from png --to webp", env)).out).toBe("png -> webp\n");
+    expect((await cli("tools merge-pdf", env)).out).toContain("files  (up to 50 files: pdf)");
+  });
+
+  it("tells a wrong option before anything is sent, and a wrong key by its exit code", async () => {
+    expect(await cli("run compress-pdf offer.pdf --option levl=1")).toMatchObject({ exit: 2, out: "" });
+    const env = { NOVITORA_API_KEY: "nvt_live_eu_wrong" };
+    expect(await cli("run compress-pdf offer.pdf", env)).toMatchObject({ exit: 3, out: "" });
   });
 });

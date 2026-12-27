@@ -20,7 +20,7 @@ updates:
         dependency-type: development
     ignore:
       # Majors of these two move by hand, together with the library's: TypeScript 7 is a new compiler, and
-      # Node's types stay near the oldest Node.js release the CLI supports (engines: >=22.12).
+      # Node's types stay near the oldest Node.js release the CLI supports (engines: >=22.21).
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"

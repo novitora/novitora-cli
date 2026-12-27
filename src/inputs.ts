@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
+// MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { type FileInput, fromPath } from "@novitora/sdk/node";
+import { glob, isDynamicPattern } from "tinyglobby";
+
+/** The command line itself is wrong: exit code 2, and nothing was sent. */
+export class UsageError extends Error {}
+
+/** A name can hold characters that a terminal, or GitHub's log, takes for a command. */
+export const oneLine = (text: string): string => text.replace(/\p{Cc}/gu, " ");
+
+/**
+ * A text from the command line, for a message. It can be a link that lacks its `https://`, and a link can have a secret
+ * behind its `?`, or before its `@`. Of what looks like one, only the machine and the path are shown.
+ */
+export const quotable = (text: string): string => {
+  const isLink =
+    /^(https?:)?\/*[^/]*\.\w+(:\d+)?\//i.test(text) || /[?#].*=/s.test(text) || /^(?![a-z]:[\\/]).*:.*@/is.test(text);
+  if (!isLink) return text;
+  const [, start, place, rest] = text.match(
+    /^((?:https?:)?\/*)(?:[^/?#]*@)?([^/?#@:]*(?::\d+)?(?:\/[^?#]*)?)(.*)$/is,
+  ) as string[];
+  return `${start}${place?.replace(/[^/]*:[^/]*@/g, "")}${rest && "…"}`;
+};
+
+/**
+ * On macOS and Windows `IMG.JPG` and `IMG.jpg` are one file, and on macOS `é` is one letter however it is written.
+ * Treated so everywhere, a command gives the same names on every machine.
+ */
+export const keyOf = (path: string): string => oneLine(path.normalize().toLowerCase());
+
+/** One thing to work on: a file of this machine, a link, or the id of a file or job. */
+export interface Source {
+  /** For messages. A link without what stands behind the `?`: that part can open the file. */
+  shown: string;
+  value: FileInput;
+  /** Set for a file of this machine. */
+  path?: string;
+  /** The folder it had inside the folder or the pattern that was given, so that its result keeps it. */
+  below: string;
+  /** False for a link: what stands behind it can change. */
+  fixed: boolean;
+  /** What makes it this one and no other: its name and its bytes, or its address. */
+  identity: () => Promise<string[]>;
+}
+
+export const infoOf = (path: string) => stat(path).catch(() => undefined);
+
+/** Where these files lie, as `keyOf`. */
+export const pathsOf = (sources: Source[]): Set<string> =>
+  new Set(sources.flatMap(({ path }) => (path === undefined ? [] : [keyOf(path)])));
+
+const sha256 = async (path: string): Promise<string> => {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+};
+
+const local = (path: string, below = ""): Source => {
+  let known: Promise<string[]> | undefined;
+  return {
+    shown: path,
+    value: fromPath(path),
+    path,
+    below,
+    fixed: true,
+    identity: () => {
+      known ??= sha256(path).then((sum) => [basename(path), sum]);
+      return known;
+    },
+  };
+};
+
+/** A file that was found in a folder, by its path from there. The names of its folders become names for its result. */
+const inside = (folder: string, path: string): Source =>
+  local(resolve(folder, path), dirname(path) === "." ? "" : oneLine(dirname(path)));
+
+const linked = (text: string): Source => {
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new UsageError("One of the https:// links is not an address.");
+  }
+  return {
+    shown: `${url.origin}${url.pathname}`,
+    value: text,
+    below: "",
+    fixed: false,
+    identity: async () => [text],
+  };
+};
+
+/** A single file, a link or an id. Undefined when the text is none of them. */
+export const sourceOf = async (text: string, cwd: string): Promise<Source | undefined> => {
+  // As a path it would be the current folder, with everything in it.
+  if (text.trim() === "") throw new UsageError("One of the files has an empty name. Is a variable not set?");
+  if (/^https:\/\//i.test(text)) return linked(text);
+  const other = text.match(/^([a-z][a-z0-9+.-]*):\/\//i);
+  if (other) throw new UsageError(`A link has to start with https://, not ${other[1]}://.`);
+  const path = resolve(cwd, text);
+  if ((await infoOf(path))?.isFile()) return local(path);
+  if (!/^(file|job)_[A-Za-z0-9]+$/.test(text)) return undefined;
+  return { shown: text, value: text, below: "", fixed: true, identity: async () => [text] };
+};
+
+/** What decides which files a folder or a pattern gives. */
+export interface FolderRules {
+  /** Where the results go: a folder, or a file. What is there is a result, not an input, unless somebody names it. */
+  out: { folder?: string; file?: string };
+  /** The results need a place, and nobody said where. */
+  needsOut: boolean;
+  /** Of these endings, the ones that fit the tool. */
+  fits: (endings: string[]) => Promise<ReadonlySet<string>>;
+  /** What fits, in words, such as `that merge-pdf takes`. */
+  wanted: string;
+  warn: (text: string) => void;
+}
+
+const endingOf = (path: string): string => extname(path).slice(1).toLowerCase();
+
+/** `page-2` comes before `page-10`, and the order is the same on every machine. */
+const { compare } = new Intl.Collator("en", { numeric: true });
+const byName = (a: string, b: string): number => compare(a, b) || (a < b ? -1 : 1);
+
+/** The packages that a project has installed. With them `**\/*.md` would be thousands of files that nobody means. */
+const PACKAGES = "**/node_modules/**";
+
+/** What a pattern finds in a folder, without what lies where the results go. The hint is for when that is all. */
+const search = async (
+  pattern: string,
+  folder: string,
+  { out }: FolderRules,
+): Promise<{ files: string[]; hint: string }> => {
+  const found = await glob(pattern, {
+    cwd: folder,
+    onlyFiles: true,
+    expandDirectories: false,
+    // A symbolic link leads elsewhere, perhaps to a file that nobody meant to send. It is followed when it is named.
+    followSymbolicLinks: false,
+    ignore: pattern.includes("node_modules") ? [] : [PACKAGES],
+  });
+  // With the separator at the end, so that `out` is not the beginning of `outside`.
+  const here = keyOf(join(folder, sep));
+  const results = keyOf(join(out.folder ?? folder, sep));
+  const isResult = (one: string) => {
+    const key = keyOf(resolve(folder, one));
+    return key === keyOf(out.file ?? "") || (results !== here && results.startsWith(here) && key.startsWith(results));
+  };
+  const files = found.filter((one) => !isResult(one)).sort(byName);
+  return { files, hint: files.length < found.length ? " Files that lie where the results go do not count." : "" };
+};
+
+const filesIn = async (text: string, folder: string, rules: FolderRules): Promise<Source[]> => {
+  if (rules.needsOut) throw new UsageError(`${text} is a folder: say with --out where the results go.`);
+  const { files: all, hint } = await search("**/*", folder, rules);
+  const fitting = await rules.fits([...new Set(all.map(endingOf))]);
+  const taken = all.filter((one) => fitting.has(endingOf(one)));
+  if (taken.length === 0) throw new UsageError(`There is no file in ${text} ${rules.wanted}.${hint}`);
+  if (taken.length < all.length) {
+    const left = all.filter((one) => !fitting.has(endingOf(one)));
+    const kinds = [...new Set(left.map((one) => extname(one).toLowerCase() || "no ending"))].sort();
+    const shown = kinds.length > 6 ? [...kinds.slice(0, 6), "…"] : kinds;
+    rules.warn(`${left.length} ${left.length === 1 ? "file" : "files"} in ${text} left out (${shown.join(", ")}).`);
+  }
+  return taken.map((one) => inside(folder, one));
+};
+
+/** Parentheses are part of a name, as in `IMG (*).jpg`. They group only in `!(a)` and with a choice, as in `@(a|b)`. */
+const withPlainParentheses = (pattern: string): string => {
+  const groups: boolean[] = [];
+  return pattern.replace(/\\.|!\(|[@+*?]\((?=[^()]*\|)|[()]/g, (found) => {
+    if (found.startsWith("\\")) return found;
+    if (found !== ")") groups.push(found.length === 2);
+    const isGroup = found === ")" ? groups.pop() : groups.at(-1);
+    return isGroup ? found : `\\${found}`;
+  });
+};
+
+/** The files that fit a pattern. Folders at its beginning that are there are meant as they are called. */
+const filesLike = async (text: string, cwd: string, rules: FolderRules): Promise<Source[]> => {
+  // In a pattern a backslash means something else than between two folders of Windows.
+  const parts = (process.platform === "win32" ? text.replaceAll("\\", "/") : text).split("/");
+  const folderOf = (depth: number) => (depth === 0 ? cwd : resolve(cwd, `${parts.slice(0, depth).join("/")}/`));
+  let depth = parts.length - 1;
+  while (depth > 0 && !(await infoOf(folderOf(depth)))?.isDirectory()) depth--;
+  const folder = folderOf(depth);
+  const { files, hint } = await search(withPlainParentheses(parts.slice(depth).join("/")), folder, rules);
+  if (files.length === 0) throw new UsageError(`No files match "${quotable(text)}".${hint}`);
+  return files.map((one) => inside(folder, one));
+};
+
+/** What the arguments stand for: files, folders, patterns, links and ids, each of them once. */
+export const expandInputs = async (texts: string[], cwd: string, rules: FolderRules): Promise<Source[]> => {
+  const found = new Map<string, Source>();
+  const add = (source: Source) => {
+    const key = source.path ?? (source.value as string);
+    if (!found.has(key)) found.set(key, source);
+  };
+  for (const text of texts) {
+    const one = await sourceOf(text, cwd);
+    if (one) {
+      add(one);
+      continue;
+    }
+    const path = resolve(cwd, text);
+    if ((await infoOf(path))?.isDirectory()) {
+      (await filesIn(text, path, rules)).forEach(add);
+      continue;
+    }
+    if (!isDynamicPattern(text)) throw new UsageError(`No file at ${resolve(cwd, quotable(text))}.`);
+    (await filesLike(text, cwd, rules)).forEach(add);
+  }
+  return [...found.values()];
+};

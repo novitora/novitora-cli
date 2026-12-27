@@ -1,34 +1,64 @@
 # AGENTS.md
 
-`novitora` on npm: the command-line tool for the Novitora file conversion API (`npx novitora convert sample.png --to
-webp`). Built on `@novitora/sdk`, with commander for the command line and tinyglobby for patterns.
+`novitora` on npm: the command line of the Novitora API (`npx novitora convert report.docx --to pdf`). It runs every
+tool of the API on files, folders and links. Built on `@novitora/sdk`, with commander for the flags and tinyglobby for
+patterns.
 
 ## Commands
 
-- `npm ci --ignore-scripts`, then `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npm run pack:check`, `npm run notices:check`.
-- `npm run test:live` builds and runs real conversions on that key's account against production with
-  `NOVITORA_API_KEY`; run it only when asked.
+- `npm ci --ignore-scripts`, then `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`,
+  `npm run pack:check`, `npm run notices:check`.
+- `npm run test:live` builds the command and runs `test/live/` against `NOVITORA_BASE_URL` with `NOVITORA_API_KEY`. A
+  test key is enough on production.
 
 ## Rules
 
-- Every API call goes through `@novitora/sdk`; the CLI never calls `fetch` itself.
-- Exit codes are a contract: 0 every file converted, 1 a file or request failed, 2 the command line was wrong.
-- Paths go to stdout, one per line; messages, warnings and errors go to stderr, so the output can be piped.
-- Never overwrite a file without `--overwrite`, and never let two inputs write the same output.
+- **Only through the library:** every call of the API goes through `@novitora/sdk`, which also repeats, waits and saves.
+  Nothing here calls `fetch` or tries a call again.
+- **Never paid twice:** a job's repeat key and its `reference` are one name, made in `nameOfWork` from the tool, the
+  options and each file's name and bytes, never from a folder, a size or a time. Whoever changes how it is made lets
+  everybody pay again who stopped a run before the update.
+- **Only a record proves a result:** "it is here already" needs the job's own record with the same name and size. A ZIP
+  has no size there, so it has to hold files of the recorded sizes (`src/zip.ts`). A file that lies in the place of the
+  result proves nothing, and a file that this run reads is never its result. Its name depends on the other files of the
+  run that saved it, so it is looked for under each name that it can have, the surest first (`placesOf`). Results that
+  stay are in the way of new ones, so the names of the new ones are planned after them.
+- **`--overwrite` replaces, `--again` pays:** what has not changed is fetched once more only while that is free. Nobody
+  can know that of a link, so with `--overwrite` it is read anew each time.
+- **Nothing is lost:** a file is replaced only with `--overwrite`, never by another result of the same run, and a result
+  takes the place of its own input only when `--out` names it. Folders and devices are never replaced.
+- **Every result has its name before anything is sent** (`tasksOf` in `plan.ts`): it is neither that of another result
+  nor that of a file which the run reads, whatever ending comes, and the order of the files changes nothing. Names from
+  the API (links, ids, `--each`) keep clear of these, and `saveJob` refuses what is left.
+- **Everything that can be known is refused before a byte is sent** (`plan.ts`), with exit code 2.
+- **Exit codes are a contract:** 0 done, 1 a file failed, 2 wrong command line, 3 key, credits or a limit, 4 not ready
+  within `--max-wait`, 130 stopped. So are the fields of `--json`.
+- **Paths go to the standard output, one per line;** everything else goes to the standard error, so output can be piped.
+- **No secret is shown:** neither the key nor an option stands in a message, a link is shown without what follows its
+  `?`, also when its `https://` is missing (`quotable`), and there is no flag for the key.
+- **Nothing is sent that nobody meant:** folders and patterns leave out hidden files, `node_modules` and symbolic links.
+  Only what is named is followed: in a workflow, a pull request can bring a link to any file of the machine.
+- **No name steers a terminal or GitHub's log:** what is printed, and the name of a result, is one line without control
+  characters (`oneLine`).
+- **Newer than this version:** the API says what a tool takes. Never add a list of tools, options or formats.
+- **The same on every system:** names are compared as macOS and Windows do (`keyOf`), and files come in one order.
 - `package-lock.json` is committed and used by `npm ci --ignore-scripts`; direct runtime dependencies are pinned to
   exact versions in `package.json`. `scripts/make-shrinkwrap.mjs` derives a production-only `npm-shrinkwrap.json`
   (recording the resolved runtime tree with devDependencies stripped) at pack/release time; never commit
   `npm-shrinkwrap.json` at the repo root because it shadows `package-lock.json` and breaks `npm ci`.
 - The repository's version stays `0.0.0-development`; `scripts/set-version.mjs` sets the real one at release.
-- Conventional Commits; a `feat` or `fix` on `main` releases (`.releaserc.json`, `.github/workflows/release.yml`).
-  `novitora/novitora-convert-action` pins an exact CLI version: bump its `cli-version` after a release.
+- Conventional Commits; a `feat` or `fix` on `main` releases (`.releaserc.json`, `.github/workflows/release.yml`). A
+  commit that is marked as breaking stops the release: a person decides about a new first number.
+  `novitora/novitora-convert-action` runs one exact version of this command: raise it there after a release.
 - No API keys or tokens in the repository, tests or logs.
 
 ## Layout
 
-`src/` the CLI (`program.ts` the commands, `cli.ts` the binary), `scripts/` build and release helpers, `test/` tests
-with a fake `fetch`, `test/live/` production checks, `.release/` pinned release
-tooling.
+`src/program.ts` the commands and flags · `src/plan.ts` which jobs a command line means, and every check before the
+start · `src/inputs.ts` files, folders, patterns and links · `src/run.ts` running them, what an earlier run made, exit
+codes · `src/results.ts` where a result goes and what may be replaced · `src/cli.ts` the program itself ·
+`test/api.ts` a small Novitora in memory, which the tests in `test/cli.test.ts` run against · `test/live/` tests against
+a real API · `scripts/` build and release helpers · `.release/` pinned release tools.
 
 ## Ownership, Licence Boundary, and Attribution
 
