@@ -1,10 +1,10 @@
 # novitora CLI
 
-> Official command-line tool (`novitora` on npm) for the Novitora file conversion API (`https://api.novitora.com/v1`), built on `@novitora/sdk` and published by Uptraff Ltd (`https://novitora.com`).
+> Official command-line tool (`novitora` on npm) for the Novitora API (`https://api.novitora.com/v1`): converts, compresses, merges, splits and edits files, folders and links. Built on `@novitora/sdk` and published by Uptraff Ltd (`https://novitora.com`).
 
 ## Documentation and Key Files
 
-- [README.md](README.md): installation, commands, flags, exit codes, and CI usage
+- [README.md](README.md): installation, commands, flags, where results go, exit codes, use in scripts, and what is new since 1.0
 - [AGENTS.md](AGENTS.md): repository rules, commands, code layout, and AI coding assistant guidance
 - [LICENSE](LICENSE): MIT License covering the client software and associated documentation files in this repository
 - [NOTICE](NOTICE): legal ownership notice and MIT vs. hosted-service scope boundary

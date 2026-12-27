@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
+// MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
+import { basename, dirname, extname, join } from "node:path";
+import { APIError, type components, NotFoundError, type Novitora } from "@novitora/sdk/node";
+import { expandInputs, keyOf, quotable, type Source, sourceOf, UsageError } from "./inputs.js";
+import { bodyOf, freeEnd, type Name, outOf, type Place, pathFor, stemOf } from "./results.js";
+
+export type Tool = components["schemas"]["Tool"];
+export type Fields = Record<string, unknown>;
+
+/** What the command line says about a run. */
+export interface RunFlags {
+  to?: string;
+  from?: string;
+  option?: string[];
+  optionEnv?: string[];
+  options?: string;
+  file?: string[];
+  out?: string;
+  each?: boolean;
+  together?: boolean;
+  overwrite?: boolean;
+  again?: boolean;
+  json?: boolean;
+  wait: boolean;
+  maxWait?: number;
+  concurrency: number;
+}
+
+/** One job to run. */
+export interface Task {
+  files: [field: string, source: Source][];
+  place: Place;
+  /** The result, when its name is known before the job ran. */
+  expected: string | undefined;
+  /** False when the next run starts a new job: a link or a web page can have changed, and `--again` asks for one. */
+  isFixed: boolean;
+}
+
+/** `a=1` as a pair. Only the first `=` parts them, so a value may hold more. */
+const pairOf = (text: string, flag: string, example: string): [string, string] => {
+  const at = text.indexOf("=");
+  if (at < 1) throw new UsageError(`${flag} needs a name and a value, such as ${flag} ${example}.`);
+  return [text.slice(0, at).trim(), text.slice(at + 1)];
+};
+
+/** The tool's options. They go as text, and the API reads numbers, true or false, and lists out of it. */
+export const fieldsOf = async (
+  flags: RunFlags,
+  env: Record<string, string | undefined>,
+  stdin: () => Promise<string>,
+): Promise<Fields> => {
+  const fields: Fields = {};
+  if (flags.options !== undefined) {
+    let given: unknown;
+    try {
+      given = JSON.parse(flags.options === "-" ? await stdin() : flags.options);
+    } catch {
+      // Without the text: it may hold a password.
+      throw new UsageError("--options is not JSON.");
+    }
+    if (typeof given !== "object" || given === null || Array.isArray(given)) {
+      throw new UsageError('--options has to be a JSON object, such as {"to":"pdf"}.');
+    }
+    Object.assign(fields, given);
+  }
+  for (const text of flags.option ?? []) {
+    const [name, value] = pairOf(text, "--option", "every=6");
+    fields[name] = value;
+  }
+  for (const text of flags.optionEnv ?? []) {
+    const [name, variable] = pairOf(text, "--option-env", "password=PDF_PASSWORD");
+    const value = env[variable];
+    if (!value) throw new UsageError(`The environment variable ${variable} is empty or not set.`);
+    fields[name] = value;
+  }
+  const format = (text: string) => text.toLowerCase().replace(/^\./, "");
+  if (flags.to !== undefined) fields.to = format(flags.to);
+  if (flags.from !== undefined) fields.from_format = format(flags.from);
+  return fields;
+};
+
+/** What the API says about one option. */
+export interface Field {
+  type?: string | string[];
+  description?: string;
+  default?: unknown;
+  enum?: string[];
+  "x-extensible-enum"?: string[];
+}
+export interface Schema {
+  properties?: Record<string, Field>;
+  required?: string[];
+  additionalProperties?: unknown;
+}
+
+/**
+ * The API's own description of a tool, so newer tools work too. With formats, `convert` says what fits these: an
+ * impossible one is found here, before a big file is sent.
+ */
+export const toolOf = async (client: Novitora, name: string, fields: Fields, signal: AbortSignal): Promise<Tool> => {
+  const formats: { to?: string; from_format?: string } = {};
+  if (name === "convert" && fields.to) formats.to = String(fields.to);
+  if (name === "convert" && fields.from_format) formats.from_format = String(fields.from_format);
+  try {
+    return await client.tools.get(name, formats, { signal });
+  } catch (error) {
+    if (error instanceof NotFoundError)
+      throw new UsageError(`There is no tool \`${name}\`. \`novitora tools\` lists them.`);
+    if (error instanceof APIError && error.status === 422)
+      throw new UsageError(`${error.message} \`novitora formats\` lists what can become what.`);
+    throw error;
+  }
+};
+
+/** Finds a slip before anything is sent. */
+const checkFields = (tool: Tool, fields: Fields, files: ReadonlySet<string>): void => {
+  const schemas = [tool.input_schema, tool.settings_schema] as Schema[];
+  const known = new Set(schemas.flatMap((one) => Object.keys(one.properties ?? {})));
+  const isFile = (name: string) => tool.file_fields.some((one) => one.name === name);
+  const see = `\`novitora tools ${tool.name}\` shows what it takes.`;
+  for (const name of Object.keys(fields)) {
+    if (isFile(name)) throw new UsageError(`\`${name}\` is a file, not an option. ${see}`);
+    if (!known.has(name) && schemas.every((one) => one.additionalProperties === false))
+      throw new UsageError(
+        `${tool.name} has no option \`${name}\`${tool.name === "convert" && fields.to ? ` when it makes ${fields.to}` : ""}. ${see}`,
+      );
+  }
+  const isGiven = (name: string) => files.has(name) || !["", null, undefined].includes(fields[name] as string);
+  for (const name of schemas.flatMap((one) => one.required ?? []).filter((one) => !isGiven(one))) {
+    if (name === "to") throw new UsageError("Say with --to what to make, such as --to pdf.");
+    throw new UsageError(`${tool.name} also needs ${isFile(name) ? `--file ${name}=<path>` : `--option ${name}=…`}.`);
+  }
+  if (tool.needs_one_of.length > 0 && !tool.needs_one_of.some(isGiven))
+    throw new UsageError(`${tool.name} needs at least one of these options: ${tool.needs_one_of.join(", ")}.`);
+};
+
+/** What a command stands for. */
+export interface Plan {
+  sources: Source[];
+  /** How many files were found beside these that only an earlier run can have made. */
+  left: number;
+  /** The jobs for these files, or for some of them. Those that have their results already need no names: `kept`. */
+  tasksOf: (sources: Source[], kept?: Map<Source | undefined, string[]>) => Task[];
+  /** Refuses what does not fit: too many files or too few, and results that have no place of their own. */
+  check: (sources: Source[]) => void;
+}
+
+/** A path without its ending. */
+const bare = (path: string): string => join(dirname(path), stemOf(path));
+
+/** Everything that can be known and refused before a byte is sent: which jobs, from what, and where they go. */
+export const planTasks = async (
+  tool: Tool,
+  fields: Fields,
+  texts: string[],
+  flags: RunFlags,
+  { client, cwd, signal }: { client: Novitora; cwd: string; signal: AbortSignal },
+  warn: (text: string) => void,
+): Promise<Plan> => {
+  // The main field stands first. `convert` has one for a single file, and one for several in one job.
+  const first = flags.together ? tool.file_fields.find((one) => one.max_files > 1) : tool.file_fields[0];
+  if (flags.together && !first)
+    throw new UsageError(`${tool.name} takes one file for each job, so --together does not fit.`);
+  if (!first && texts.length > 0) throw new UsageError(`${tool.name} takes no files.`);
+  if (first && texts.length === 0 && (first.min_files > 0 || tool.needs_one_of.includes(first.name)))
+    throw new UsageError("Say which files: paths, patterns, a folder or https:// links.");
+  const main = texts.length > 0 ? first : undefined;
+  const isTogether = main !== undefined && main.max_files > 1;
+
+  const beside: [string, Source][] = [];
+  for (const text of flags.file ?? []) {
+    const [field, value] = pairOf(text, "--file", "subtitles=film.srt");
+    if ([main?.name, "file", "files"].includes(field))
+      throw new UsageError(`The files for \`${field}\` stand after the name of the tool, without --file.`);
+    const most = tool.file_fields.find((one) => one.name === field)?.max_files;
+    if (!most) throw new UsageError(`${tool.name} takes no file as \`${field}\`.`);
+    if (beside.filter(([name]) => name === field).length === most)
+      throw new UsageError(`${tool.name} takes only ${most === 1 ? "one file" : `${most} files`} as \`${field}\`.`);
+    const source = await sourceOf(value, cwd);
+    if (!source) throw new UsageError(`No file at ${quotable(value)}.`);
+    beside.push([field, source]);
+  }
+  checkFields(tool, fields, new Set([...(main ? [main.name] : []), ...beside.map(([field]) => field)]));
+
+  const out = await outOf(flags, cwd);
+  const savesFiles = flags.wait && tool.returns_files;
+  if (!savesFiles && (flags.out !== undefined || flags.each))
+    warn(`${flags.wait ? `${tool.name} makes no files` : "--no-wait only starts the jobs"}, so nothing is saved.`);
+  const needsOut = savesFiles && flags.out === undefined;
+  if (isTogether && needsOut)
+    throw new UsageError("Say with --out what the one result becomes, such as --out all.pdf.");
+
+  const isConvert = tool.name === "convert" && !isTogether;
+  /** The endings that fit. The API is asked about unknown ones: it has second names for formats, such as `jpeg`. */
+  const fits = async (endings: string[]): Promise<Set<string>> => {
+    const formats = new Set<string>(isConvert ? [] : main?.accepts);
+    if (isConvert)
+      for await (const one of client.formats.list({ to: String(fields.to) }, { signal })) formats.add(one.name);
+    const fitting = new Set<string>();
+    for (const ending of endings) {
+      const names = formats.has(ending) || ending === "" ? [ending] : [];
+      if (names.length === 0)
+        for await (const one of client.formats.list({ from_format: ending }, { signal })) names.push(one.name);
+      if (ending === "" ? fields.from_format !== undefined : names.some((one) => formats.has(one))) fitting.add(ending);
+    }
+    return fitting;
+  };
+  const found = main
+    ? await expandInputs(texts, cwd, {
+        out,
+        needsOut,
+        fits,
+        wanted: isConvert ? `that can become ${fields.to}` : `that ${tool.name} takes`,
+        warn,
+      })
+    : [];
+
+  const folderOf = ({ path, below }: Source): string =>
+    out.folder ? join(out.folder, isTogether ? "" : below) : path === undefined ? cwd : dirname(path);
+  /** How a result can end, when that is known before. Several files come as a ZIP. */
+  const endings = fields.to ? [`.${fields.to}`, ".zip"] : undefined;
+
+  // A pattern can find what an earlier run made too. `a-compress-image.jpg` beside `a.jpg` is known by its name, which
+  // only we give, so also when `a.jpg` has changed since. Where this run would not call a result so, because it goes
+  // elsewhere or ends in another way, that is a file like any other.
+  const made = new Set<string>();
+  for (const one of tool.returns_files && !out.file ? found : []) {
+    if (!one.path || keyOf(dirname(one.path)) !== keyOf(folderOf(one))) continue;
+    for (const keepsEnding of [true, false]) {
+      const name = { input: basename(one.path), keepsEnding, more: `-${tool.name}` };
+      made.add(keyOf(join(folderOf(one), bodyOf(name, "*"))));
+    }
+  }
+  const isMade = ({ path = "" }: Source): boolean =>
+    [bare(path), bare(path).replace(/-\d+$/, "")].some((one) => made.has(keyOf(one))) &&
+    (!endings || endings.some((one) => keyOf(one) === keyOf(extname(path))));
+  const sources = found.filter((one) => !isMade(one));
+
+  /** The jobs for these files. No two results get one name, and none gets that of a file which this run reads. */
+  const tasksOf = (sources: Source[], kept = new Map<Source | undefined, string[]>()): Task[] => {
+    // What is given away: a path without its ending, and the endings. `*` is one that nobody knows before. A result
+    // says whose it is; a file that is read, or a result that stays, is in the way of every other one.
+    const taken = new Map<string, [ending: string, whose?: Source][]>();
+    const take = (path: string, ending: string, whose?: Source) =>
+      taken.set(keyOf(path), [...(taken.get(keyOf(path)) ?? []), [keyOf(ending), whose]]);
+    const isTaken = (path: string, ending: string, by?: Source): boolean =>
+      (taken.get(keyOf(path)) ?? []).some(
+        ([other, whose]) =>
+          (whose === undefined || whose !== by) && (other === "*" || ending === "*" || other === keyOf(ending)),
+      );
+    for (const { path } of [...sources, ...beside.map(([, one]) => one)]) if (path) take(bare(path), extname(path));
+    for (const path of [...kept.values()].flat()) take(bare(path), extname(path));
+
+    // Only the API knows the name for a link or an id, for one result of several files, and when `file_name` gives one.
+    const isOurs = !isTogether && !fields.file_name;
+    // Sorted, so that the names do not depend on the order in which the files are given.
+    const local = sources
+      .flatMap((one) => (isOurs && one.path ? [{ one, input: basename(one.path), key: keyOf(one.path) }] : []))
+      .sort((a, b) => (a.key < b.key ? -1 : 1));
+    const stems = new Map<string, number>();
+    for (const { one, input } of local) {
+      const key = keyOf(join(folderOf(one), stemOf(input)));
+      stems.set(key, (stems.get(key) ?? 0) + 1);
+    }
+    const names = new Map<Source, Name>();
+    for (const { one, input } of local) {
+      const stem = join(folderOf(one), stemOf(input));
+      if (flags.each) {
+        // The API gives the names. They begin like that of the file, so the results of others keep clear of it.
+        take(stem, "*", one);
+        continue;
+      }
+      if (kept.has(one)) continue;
+      const keepsEnding = (stems.get(keyOf(stem)) ?? 0) > 1;
+      const placesOf = (more: string) =>
+        (endings ?? [extname(input), "*"]).map((ending) => {
+          const path = join(folderOf(one), bodyOf({ input, keepsEnding, more }, ending));
+          return { path, ending };
+        });
+      const more = freeEnd(tool.name, (end) => !placesOf(end).some(({ path, ending }) => isTaken(path, ending)));
+      for (const { path, ending } of placesOf(more)) take(path, ending, one);
+      names.set(one, { input, keepsEnding, more });
+    }
+
+    const taskOf = (files: Source[]): Task => {
+      const [first] = files;
+      const own = [...files, ...beside.map(([, one]) => one)];
+      const name = first && names.get(first);
+      const place: Place = {
+        tool: tool.name,
+        ...(out.file ? { file: out.file } : {}),
+        folder: first ? folderOf(first) : (out.folder ?? cwd),
+        name,
+        isTaken: (path) => isTaken(bare(path), extname(path), first),
+        each: flags.each === true,
+        overwrite: flags.overwrite === true,
+      };
+      const isKnown = savesFiles && (out.file || (name && fields.to));
+      return {
+        files: [...files.map((one): [string, Source] => [main?.name as string, one]), ...beside],
+        place,
+        expected: isKnown ? pathFor(place, `x.${fields.to}`) : undefined,
+        isFixed: !flags.again && own.length > 0 && own.every((one) => one.fixed),
+      };
+    };
+    return !main || isTogether ? [taskOf(sources)] : sources.map((one) => taskOf([one]));
+  };
+
+  const check = (sources: Source[]): void => {
+    if (main && isTogether) {
+      // A job gives all its files, so one of them can be enough.
+      const least = sources.some(({ value }) => /^job_/.test(String(value))) ? 1 : main.min_files;
+      if (sources.length < least || sources.length > main.max_files)
+        throw new UsageError(`${tool.name} takes ${main.min_files} to ${main.max_files} files, not ${sources.length}.`);
+      return;
+    }
+    if (sources.length > 1) {
+      if (out.file)
+        throw new UsageError(
+          `--out ${flags.out} is one file, but there are ${sources.length} results. End it with / for a folder.`,
+        );
+      if (flags.each && needsOut)
+        throw new UsageError("With --each and several files, say with --out where the results go.");
+      if (fields.file_name) throw new UsageError(`\`file_name\` names one result, but there are ${sources.length}.`);
+    }
+    // Two files of one name could only be told apart by a number, and nobody would know which is which.
+    const seen = new Map<string, Source>();
+    for (const one of savesFiles ? sources : []) {
+      if (!one.path) continue;
+      // With --each the API chooses the names, and it knows nothing of the other files.
+      const key = keyOf(join(folderOf(one), flags.each ? stemOf(one.path) : basename(one.path)));
+      const other = seen.get(key);
+      if (other)
+        throw new UsageError(
+          `The results of ${other.shown} and ${one.shown} would have the same names in ${folderOf(one)}. Give each its own --out, or the folder they are in: it keeps its subfolders.`,
+        );
+      seen.set(key, one);
+    }
+  };
+  return { sources, left: found.length - sources.length, tasksOf, check };
+};

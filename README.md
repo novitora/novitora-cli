@@ -1,113 +1,141 @@
 # novitora
 
-> [!IMPORTANT]
-> The beta preview of the Novitora API has ended. Calls answer 404 until the new version of the API opens, and that
-> version will need a new API key. We are preparing a release of this command-line tool for it. The
-> [API changelog](https://novitora.com/docs/api/changelog) says what has ended.
-
 [![npm](https://img.shields.io/npm/v/novitora)](https://www.npmjs.com/package/novitora)
 
-Convert files from the command line with the [Novitora API](https://novitora.com/docs/api): documents, images, audio,
-video, ebooks and more.
+Convert, compress, merge, split and edit files from the command line with the
+[Novitora API](https://novitora.com/docs/api): documents, images, audio and video, one file or a whole folder.
+
+## Start
+
+Make a key on your [API keys page](https://novitora.com/account/api-keys), then:
 
 ```sh
-export NOVITORA_API_KEY=ak_...
+export NOVITORA_API_KEY=nvt_live_eu_...
 npx novitora convert report.docx --to pdf
 ```
 
-## Install
+This saves `report.pdf` next to `report.docx` and prints where it is. To keep the command on your machine, run
+`npm install --global novitora`. It needs Node.js 22.21 or later.
 
-Run it with `npx novitora`, or install it once:
-
-```sh
-npm install --global novitora
-```
-
-It needs Node.js 22.12 or later. Create an API key on your
-[Novitora API keys page](https://novitora.com/account/api-keys) and set it as `NOVITORA_API_KEY`.
-
-## Convert
+## Every tool
 
 ```sh
-novitora convert photo.png --to webp                      # writes photo.webp next to photo.png
-novitora convert "docs/*.docx" --to pdf --out build/pdf   # a folder of PDFs
-novitora convert talk.mp4 --to mp3 --out talk.mp3         # one file, an exact name
-novitora convert scan --from heic --to jpg                # a name with no extension
-novitora convert --url https://example.com/a.doc --to pdf # the API fetches the file
+novitora run compress-image photo.jpg --out small/
+novitora run merge-pdf cover.pdf report.pdf --out all.pdf
+novitora run split-pdf book.pdf --option every=6 --each --out chapters/
+novitora run add-subtitles film.mp4 --file subtitles=film.srt --out done.mp4
+novitora run file-info film.mp4                            # prints what it finds as JSON
+novitora run capture-webpage --option url=https://example.com --out page.pdf     # takes no file
+novitora convert a.png b.png --to pdf --together --out album.pdf
 ```
 
-Each converted file's path is printed on its own line, so the output can feed other commands. Quote glob patterns so
-the CLI expands them the same way on every system. With `--url` the file never passes through your machine: the API
-fetches it, and the result is saved under the name the API gives it, in `--out` or the current folder. Pass `--from`
-when the address does not end in an extension.
-
-| Flag                       |                                                                       |
-| -------------------------- | --------------------------------------------------------------------- |
-| `-t, --to <format>`        | The format to convert to                                              |
-| `-f, --from <format>`      | The source format, when a name has no extension                       |
-| `-u, --url <address>`      | Convert the file at this https address; repeat it for several         |
-| `-o, --out <path>`         | An output folder, or the output file when converting one file         |
-| `-O, --option <key=value>` | A conversion option; repeat it for several                            |
-| `--overwrite`              | Replace output files that already exist; without it such a file fails |
-| `--json`                   | Print a JSON report instead of paths                                  |
-| `-c, --concurrency <n>`    | Files converted at once (default 2)                                   |
-| `--max-wait <seconds>`     | How long to wait for one long conversion (default 1800)               |
-| `--no-wait`                | Return when the API answers; a long conversion prints its job id      |
+`novitora tools` lists the tools, and `novitora tools split-pdf` shows what one of them takes; with `--json` it also has
+the `price`. `novitora convert` is short for `novitora run convert`; `novitora formats --from docx` lists what a file
+can become. A tool that is newer than your version of the command works too, by its name.
 
 ### Options
 
-Some conversions take options, such as a width for images or a bitrate for audio. List them:
+```sh
+novitora run compress-image photo.jpg --option quality=70 --option width=1200 --out web/
+novitora run unlock-pdf contract.pdf --option-env password=PDF_PASSWORD --out open.pdf
+echo '{"to": "pdf", "file_name": "Letter"}' | novitora convert report.docx --options -
+```
+
+Other programs on the machine can read a command while it runs, and the shell remembers it. So keep a password out of
+it: `read -rs PDF_PASSWORD && export PDF_PASSWORD` asks for it, and `--option-env` names that variable. Or send it
+through `--options -`. For the same reason the key has no flag, only the variable `NOVITORA_API_KEY`.
+
+## Files, folders and links
 
 ```sh
-novitora formats --from png
+novitora convert letters --to pdf --out build/pdf              # a folder with its subfolders
+novitora convert "docs/**/*.docx" --to pdf --out build/docs    # a pattern
+novitora convert https://novitora.com/samples/invoice.docx --to pdf    # a link: the API fetches it
 ```
 
-```text
-png -> webp  (options: compressionLevel, resizeWidth, resizeHeight, stripMetadata, autoOrient)
-...
-```
+From a folder it takes the files that fit the tool, and says which kinds it left out. Folders and patterns also leave
+out hidden files, symbolic links, `node_modules` and what lies where `--out` points, so name those that you want. In
+`--out` the subfolders are kept: `letters/2026/may.docx` becomes `build/pdf/2026/may.pdf`. Put quotes around a pattern:
+then it means the same on every system. Eight files are worked on at the same time.
 
-and pass them with `--option`:
+The id of a job, such as `job_7Kq2`, stands for its result. So one tool can go on with what another made, also before
+that job has ended: `novitora run compress-pdf job_7Kq2 --out small.pdf`.
+
+## Where results go
+
+- Next to the file, with its name and the new ending: `report.docx` becomes `report.pdf`. Without `--to`, the name of
+  the tool stands behind it: `photo.jpg` becomes `photo-compress-image.jpg`. The result of a link goes into the current
+  folder.
+- `--out` names a folder when it ends with `/`, is a folder already, or has no ending such as `.pdf`. Otherwise it
+  names the file. In a folder of their own, results are called like their files.
+- A job that makes several files gives one ZIP. With `--each` every file is saved on its own, and so are the extra ones,
+  such as the text that `ocr-pdf` finds.
+- `photo.png` and `photo.jpg` in one run become `photo.png.webp` and `photo.jpg.webp`.
+- Nothing is replaced unless you say `--overwrite`. Even then no result takes the place of a file that the command reads,
+  unless `--out` names just that file.
+- `photo-compress-image.jpg` beside `photo.jpg` counts as the result of an earlier run, so `*.jpg` does not send it again.
+  To work on such a file, let the results go into another folder.
+
+## Stop and go on
+
+Run the same command again and it goes on where it stopped, whether you pressed Ctrl-C, the machine went down or the
+network did. Results that are here are not made again, and a job that had started is picked up. Nothing is paid twice.
+
+The same work means the same bytes, file name, tool, options and key; the folder does not matter. A job that had started
+is known for as long as its files are kept (24 hours), and a result that is still in its place for 90 days.
+
+- When a file or an option has changed, that is new work. Its old result is in the way, so add `--overwrite`. What has
+  not changed is still not paid again, so a script can run the same command every night. Give `--out` a folder of its
+  own there: a pattern such as `"*"` also finds the old results beside the files, and cannot tell all of them apart.
+- `--again` does the same work once more, and it costs again, also after a stop.
+- What stands behind a link can change. While its result is here nothing is sent for it. With `--overwrite`, or when the
+  result is gone, the link is read anew, and that costs again.
+
+## Long jobs
 
 ```sh
-novitora convert photo.png --to webp --option resizeWidth=1200 --option stripMetadata=true
+novitora convert talk.mov --to mp4 --max-wait 60    # waits a minute at most; the job goes on
+novitora convert talk.mov --to mp4 --no-wait        # prints the id of the job
+novitora jobs list --status running
 ```
 
-`formats` needs no API key; add `--json` for the full list.
+`novitora jobs wait <id>` waits for a job and saves its result, with `--out` where you want it. There are also
+`jobs get`, `jobs cancel` and `jobs delete`, which deletes a job's files now and not after 24 hours. `novitora account`
+shows your credits and limits.
 
-### Long conversions
+## In a script
 
-`convert` waits for the result even when a conversion takes longer than one HTTP request. With `--no-wait` a
-conversion that is still running prints its job id instead; pick it up later:
+Paths go to the standard output, one on each line, and everything else to the standard error. With `--json` you get one
+list instead, with an entry for each job:
 
-```sh
-novitora jobs get <fileId>           # the job's status as JSON
-novitora jobs wait <fileId> -o out/  # wait and save the result
-novitora jobs delete-files <fileId>  # delete the stored input and result now
+```json
+[
+  {
+    "inputs": ["/home/ada/report.docx"],
+    "job_id": "job_7Kq2",
+    "status": "succeeded",
+    "outputs": ["/home/ada/report.pdf"],
+    "data": null,
+    "credits": 2,
+    "warnings": [],
+    "error": null
+  }
+]
 ```
 
-### Signed URLs
+When a job failed, `error` has a `code` and a `message`. `data` holds what a tool such as `file-info` found.
 
-A signed URL runs one kind of conversion without an API key until it expires, for a script or machine that should not
-hold your key:
+| Exit code | Meaning                                                                |
+| --------- | ---------------------------------------------------------------------- |
+| 0         | Everything is done                                                     |
+| 1         | A file failed; the others went on                                      |
+| 2         | The command is wrong, such as a missing `--to`. Nothing was sent       |
+| 3         | The key, the credits or a limit. The files that were left are not sent |
+| 4         | Not ready within `--max-wait`; the job goes on                         |
+| 130       | Stopped with Ctrl-C                                                    |
 
-```sh
-url=$(novitora sign --from png --to webp --expires-in 600)
-novitora convert photo.png --signed-url "$url"
-```
-
-## Exit codes
-
-| Code | Meaning                                                            |
-| ---- | ------------------------------------------------------------------ |
-| 0    | Every file converted                                               |
-| 1    | A file or request failed; the reason and request id go to stderr   |
-| 2    | The command line was wrong, such as a missing `--to` or no API key |
-
-## In CI
-
-The [Novitora Convert action](https://github.com/novitora/novitora-convert-action) runs this CLI in GitHub Actions.
-Anywhere else, such as GitLab CI, call it directly with the key in a masked variable:
+In GitHub Actions, use the [Novitora action](https://github.com/novitora/novitora-convert-action), which runs this
+command. Anywhere else, such as GitLab, keep the key in a masked variable:
 
 ```yaml
 convert:
@@ -118,15 +146,55 @@ convert:
     paths: [public/pdf]
 ```
 
+The command uses `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and the certificates of the system. `NOVITORA_BASE_URL` names
+another address of the API. One with `http://` sends the key and the files unencrypted: that is for a test, or for your
+own network.
+
+## All flags of `run` and `convert`
+
+| Flag                               |                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------ |
+| `-t, --to <format>`                | The format to make                                                 |
+| `-f, --from <format>`              | The format of the files, when their names do not say it            |
+| `-O, --option <name=value>`        | An option of the tool; repeat it for more                          |
+| `-E, --option-env <name=VARIABLE>` | An option from an environment variable                             |
+| `--options <json>`                 | Options as a JSON object; `-` reads it from the standard input     |
+| `-F, --file <field=path>`          | A file for another field of the tool, such as `subtitles=film.srt` |
+| `-o, --out <path>`                 | A folder for the results, or the file when there is one            |
+| `--each`                           | Save every file of a job on its own                                |
+| `--together`                       | One job with all the files                                         |
+| `--overwrite`                      | Replace files that exist                                           |
+| `--again`                          | Do the same work once more                                         |
+| `--json`                           | Print one JSON list                                                |
+| `--no-wait`                        | Only start the jobs, and print their ids                           |
+| `--max-wait <seconds>`             | Stop waiting for a job after this long                             |
+| `-c, --concurrency <number>`       | Files at the same time (8)                                         |
+
+## From 1.0
+
+That release speaks our old API, which is gone.
+
+| In 1.0                               | Since 1.1                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------ |
+| `--api-key <key>`                    | The variable `NOVITORA_API_KEY`                                                |
+| `convert --url https://…`            | `convert https://…`                                                            |
+| `--option resizeWidth=1200`          | `--option width=1200`; `novitora tools convert --to webp` lists the names      |
+| `formats` with the options of a pair | `novitora tools convert --from png --to webp`                                  |
+| `jobs delete-files <id>`             | `jobs delete <id>`                                                             |
+| `sign` and `--signed-url`            | Gone. For a web page, make a [pass](https://novitora.com/docs/api)             |
+| `--json` with `input` and `output`   | The list described above                                                       |
+| Exit code 1 for a wrong key          | 3, also without credits or at a limit                                          |
+| Two files at a time, for 30 minutes  | Eight, for as long as it takes; `--concurrency 2 --max-wait 1800` is as before |
+
+You need a key that begins with `nvt_`. Make one on your [API keys page](https://novitora.com/account/api-keys).
+
 ## Related
 
-The CLI is built on the Node.js library, [`@novitora/sdk`](https://www.npmjs.com/package/@novitora/sdk). There is also
-a [Python library](https://pypi.org/project/novitora/).
+The command is built on the Node.js library, [`@novitora/sdk`](https://www.npmjs.com/package/@novitora/sdk). There is
+also a [Python library](https://pypi.org/project/novitora/).
 
-## Support
-
-Questions and bugs: [GitHub issues](https://github.com/novitora/novitora-cli/issues) or the [help page](https://novitora.com/docs/api/help).
-Security reports: see [SECURITY.md](SECURITY.md).
+Questions and bugs: [GitHub issues](https://github.com/novitora/novitora-cli/issues) or the
+[help page](https://novitora.com/docs/api/help). Security reports: see [SECURITY.md](SECURITY.md).
 
 ## License
 
