@@ -171,24 +171,6 @@ own network.
 | `--max-wait <seconds>`             | Stop waiting for a job after this long                             |
 | `-c, --concurrency <number>`       | Files at the same time (8)                                         |
 
-## From 1.0
-
-That release speaks our old API, which is gone.
-
-| In 1.0                               | Since 1.1                                                                      |
-| ------------------------------------ | ------------------------------------------------------------------------------ |
-| `--api-key <key>`                    | The variable `NOVITORA_API_KEY`                                                |
-| `convert --url https://…`            | `convert https://…`                                                            |
-| `--option resizeWidth=1200`          | `--option width=1200`; `novitora tools convert --to webp` lists the names      |
-| `formats` with the options of a pair | `novitora tools convert --from png --to webp`                                  |
-| `jobs delete-files <id>`             | `jobs delete <id>`                                                             |
-| `sign` and `--signed-url`            | Gone. For a web page, make a [pass](https://novitora.com/docs/api)             |
-| `--json` with `input` and `output`   | The list described above                                                       |
-| Exit code 1 for a wrong key          | 3, also without credits or at a limit                                          |
-| Two files at a time, for 30 minutes  | Eight, for as long as it takes; `--concurrency 2 --max-wait 1800` is as before |
-
-You need a key that begins with `nvt_`. Make one on your [API keys page](https://novitora.com/account/api-keys).
-
 ## Related
 
 The command is built on the Node.js library, [`@novitora/sdk`](https://www.npmjs.com/package/@novitora/sdk). There is
