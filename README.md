@@ -26,6 +26,7 @@ novitora run split-pdf book.pdf --option every=6 --each --out chapters/
 novitora run add-subtitles film.mp4 --file subtitles=film.srt --out done.mp4
 novitora run file-info film.mp4                            # prints what it finds as JSON
 novitora run capture-webpage --option url=https://example.com --out page.pdf     # takes no file
+novitora run make-speech --option "text=Your parcel arrives on Friday between 9 and 11."    # a text, not a file
 novitora convert a.png b.png --to pdf --together --out album.pdf
 ```
 

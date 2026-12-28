@@ -493,12 +493,14 @@ describe("the same command again", () => {
     ["convert *.pdf --to png", ["2-pages.pdf"], ["2-pages.zip"]],
     ["run merge-pdf *.pdf --out .", ["a.pdf", "b.pdf"], ["a-merge-pdf.pdf"]],
     ["convert *.* --together --to pdf --out out", ["a.jpg", "a.png"], ["out/a.pdf"]],
+    ["run make-speech -O text=Ready.", [], ["speech.mp3"]],
   ])(
     "ends with the same files at the same price, run again or stopped anywhere: %s of %j",
     async (line, files, made) => {
-      const paid = /merge|together/.test(line) ? 1 : files.length;
+      const paid = /merge|together|speech/.test(line) ? 1 : files.length;
       for (let stopAt = 0, isStopped = true; isStopped; stopAt++) {
         await rm(dir, { recursive: true });
+        await mkdir(dir);
         await put(files);
         // `a.webp` has the size that a result of this name would have, but it is older.
         for (const one of files) await utimes(join(dir, one), 0, 0);
@@ -817,7 +819,7 @@ describe("options and facts", () => {
       ],
       ["--api-key x convert a.docx --to pdf", "unknown option '--api-key'"],
       ["convert a.docx", "Say with --to"],
-      ["convert --to pdf", "Say which files"],
+      ["convert --to pdf", "Say which files: paths, patterns, a folder or https:// links.\n"],
       ["convert a.docx --to mp5", 'We cannot make "mp5" files. `novitora formats`'],
       ["convert a.docx --to pdf -O dpi", "--option needs a name and a value"],
       ["convert a.docx --to pdf -O dpy=300", "convert has no option `dpy` when it makes pdf"],
@@ -865,6 +867,8 @@ describe("options and facts", () => {
       ["run capture-webpage a.docx", "takes no files"],
       ["run capture-webpage", "needs --option url="],
       ["run clean-audio a.docx", "needs at least one of these options: loudness"],
+      ["run make-speech", "Say which files: paths, patterns, a folder or https:// links. Or give --option text=….\n"],
+      ["run make-speech --option text=", "Or give --option text=…"],
       ["run add-subtitles film.mp4", "needs --file subtitles=<path>"],
       ["run add-subtitles film.mp4 -F subtitles=film.srt -F subtitles=film.srt", "takes only one file as `subtitles`"],
       [
@@ -932,6 +936,27 @@ describe("options and facts", () => {
       ],
       [["files", "job_1"]],
     ]);
+  });
+
+  it("takes a text in the place of a file, and pays once for the same one", async () => {
+    const speak = (text: string, ...more: string[]) => cli(["run", "make-speech", "--option", `text=${text}`, ...more]);
+    expect(await speak("It is ready.")).toEqual({ exit: EXIT_OK, out: "speech.mp3\n", err: "" });
+    expect(api.starts[0]).toMatchObject({ files: [], options: { text: "It is ready." } });
+    expect((await speak("It is ready.")).err).toContain("here already");
+    // The result of another text has the same name. To save it elsewhere costs nothing more.
+    expect((await speak("It is late.")).err).toContain("speech.mp3 exists");
+    expect((await speak("It is late.", "--out", "late.mp3")).out).toBe("late.mp3\n");
+    expect(api.paid).toBe(2);
+    await put(["letter.docx"]);
+    expect((await cli("run make-speech letter.docx")).out).toBe("letter-make-speech.mp3\n");
+    const sentence = "https://a.example is our page.";
+    expect((await speak(sentence, "--no-wait")).out).toBe((await speak(sentence, "--no-wait")).out);
+    // What stands behind a link can have changed, also when an option has it.
+    const starts = ["run capture-webpage -O url=https://a.example", "run make-speech -O text=https://a.example"];
+    for (const line of starts) {
+      const { out } = await cli(`${line} --no-wait`);
+      expect((await cli(`${line} --no-wait`)).out).not.toBe(out);
+    }
   });
 });
 
