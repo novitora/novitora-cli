@@ -84,6 +84,7 @@ const TOOLS = [
   ),
   tool("draw-chart", [field("logo", PICTURES, 0)], ["title"]),
   tool("file-info", [field("file", Object.keys(FORMATS))], [], [], { returns_files: false, returns_data: true }),
+  tool("make-speech", [field("file", ["docx", "md"], 0)], ["text"], [], { needs_one_of: ["file", "text"] }),
   tool("merge-pdf", [field("files", ["pdf"], 2, 50)]),
   tool("ocr-pdf", [field("file", ["pdf"])]),
   tool("read-pages", [field("file", ["pdf"])]),
@@ -91,11 +92,15 @@ const TOOLS = [
   tool("split-pdf", [field("file", ["pdf"])], ["every"]),
 ];
 
+/** Tools that make one format, whatever they get. */
+const OWN_FORMAT: Record<string, string> = { "make-speech": "mp3", "remove-background": "png" };
+
 /** What a tool makes of its files: names and labels. `12-pages.pdf` has 12 pages. */
 const makes = ({ tool, options, files }: Start): [name: string, label: string | null][] => {
   if (tool === "file-info") return [];
-  const source = basename((files[0]?.[1] ?? "page.png").split("?")[0] as string);
-  const own = tool === "remove-background" ? "png" : formatOf(extname(source).slice(1).toLowerCase());
+  const isSpeech = tool === "make-speech";
+  const source = basename((files[0]?.[1] ?? (isSpeech ? "speech.txt" : "page.png")).split("?")[0] as string);
+  const own = OWN_FORMAT[tool] ?? formatOf(extname(source).slice(1).toLowerCase());
   const format = String(options.to ?? own);
   const stem = String(options.file_name ?? basename(source, extname(source)));
   const pages = Number(/^(\d+)-pages/.exec(source)?.[1] ?? 1);

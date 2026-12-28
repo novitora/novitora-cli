@@ -114,23 +114,27 @@ export const toolOf = async (client: Novitora, name: string, fields: Fields, sig
   }
 };
 
+const isFile = (tool: Tool, name: string): boolean => tool.file_fields.some((one) => one.name === name);
+const isEmpty = (value: unknown): boolean => value === undefined || value === null || value === "";
+
 /** Finds a slip before anything is sent. */
 const checkFields = (tool: Tool, fields: Fields, files: ReadonlySet<string>): void => {
   const schemas = [tool.input_schema, tool.settings_schema] as Schema[];
   const known = new Set(schemas.flatMap((one) => Object.keys(one.properties ?? {})));
-  const isFile = (name: string) => tool.file_fields.some((one) => one.name === name);
   const see = `\`novitora tools ${tool.name}\` shows what it takes.`;
   for (const name of Object.keys(fields)) {
-    if (isFile(name)) throw new UsageError(`\`${name}\` is a file, not an option. ${see}`);
+    if (isFile(tool, name)) throw new UsageError(`\`${name}\` is a file, not an option. ${see}`);
     if (!known.has(name) && schemas.every((one) => one.additionalProperties === false))
       throw new UsageError(
         `${tool.name} has no option \`${name}\`${tool.name === "convert" && fields.to ? ` when it makes ${fields.to}` : ""}. ${see}`,
       );
   }
-  const isGiven = (name: string) => files.has(name) || !["", null, undefined].includes(fields[name] as string);
+  const isGiven = (name: string) => files.has(name) || !isEmpty(fields[name]);
   for (const name of schemas.flatMap((one) => one.required ?? []).filter((one) => !isGiven(one))) {
     if (name === "to") throw new UsageError("Say with --to what to make, such as --to pdf.");
-    throw new UsageError(`${tool.name} also needs ${isFile(name) ? `--file ${name}=<path>` : `--option ${name}=…`}.`);
+    throw new UsageError(
+      `${tool.name} also needs ${isFile(tool, name) ? `--file ${name}=<path>` : `--option ${name}=…`}.`,
+    );
   }
   if (tool.needs_one_of.length > 0 && !tool.needs_one_of.some(isGiven))
     throw new UsageError(`${tool.name} needs at least one of these options: ${tool.needs_one_of.join(", ")}.`);
@@ -164,8 +168,15 @@ export const planTasks = async (
   if (flags.together && !first)
     throw new UsageError(`${tool.name} takes one file for each job, so --together does not fit.`);
   if (!first && texts.length > 0) throw new UsageError(`${tool.name} takes no files.`);
-  if (first && texts.length === 0 && (first.min_files > 0 || tool.needs_one_of.includes(first.name)))
-    throw new UsageError("Say which files: paths, patterns, a folder or https:// links.");
+  // `make-speech` takes a file or a `text`, so there an option can stand in the place of the files.
+  const isOneOf = first !== undefined && tool.needs_one_of.includes(first.name);
+  const others = isOneOf ? tool.needs_one_of.filter((name) => !isFile(tool, name)) : [];
+  const instead = others.map((name) => fields[name]).filter((value) => !isEmpty(value));
+  const isText = instead.length > 0 && !instead.some((value) => /^\s*https?:\/\/\S+\s*$/i.test(String(value)));
+  if (first && texts.length === 0 && instead.length === 0 && (isOneOf || first.min_files > 0)) {
+    const or = others.map((name) => ` Or give --option ${name}=….`).join("");
+    throw new UsageError(`Say which files: paths, patterns, a folder or https:// links.${or}`);
+  }
   const main = texts.length > 0 ? first : undefined;
   const isTogether = main !== undefined && main.max_files > 1;
 
@@ -302,7 +313,7 @@ export const planTasks = async (
         files: [...files.map((one): [string, Source] => [main?.name as string, one]), ...beside],
         place,
         expected: isKnown ? pathFor(place, `x.${fields.to}`) : undefined,
-        isFixed: !flags.again && own.length > 0 && own.every((one) => one.fixed),
+        isFixed: !flags.again && (own.length > 0 ? own.every((one) => one.fixed) : isText),
       };
     };
     return !main || isTogether ? [taskOf(sources)] : sources.map((one) => taskOf([one]));
