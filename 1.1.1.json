@@ -1,4 +1,5 @@
 {
+  "repository": "novitora-cli",
   "package": "novitora",
   "version": "1.1.1",
   "commit": "dde15df3a6ce883553a6aef9a8efda70a2261673",
@@ -10,6 +11,6 @@
   },
   "new_packages": [],
   "changed_workflows": [],
-  "signed_at": "2026-12-29T20:03:19Z",
+  "signed_at": "2026-12-29T21:12:17Z",
   "key": "novitora-2026-1"
 }
