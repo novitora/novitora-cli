@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.3.1",
+  "commit": "e15a816ffb24c48c2356eb47c25364111ce52a08",
+  "files": {
+    "novitora-1.3.1.tgz": "sha512-cDYGwMdAtcRdmdH++qhQMMxuUMiXRkEBj8lxY7jZ19gzyEjXLRnAnfPdRDHAGWLts19wThyExFPxNYmWl6umlA=="
+  },
+  "pull_requests": {
+    "15": "never says that a job is done when its result is not saved"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-29T23:05:43Z",
+  "key": "novitora-2026-1"
+}
