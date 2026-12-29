@@ -104,6 +104,7 @@ export const pathFor = ({ file, folder, name: own, tool, isTaken }: Place, name:
 /** What the job was asked for, without the extra files that have a label. */
 const isMain = ({ label }: FileObject): boolean => label === null;
 const mainOf = (job: Job): FileObject[] => job.outputs.filter(isMain);
+const hasResult = (job: Job): boolean => mainOf(job).length > 0 || job.download_url !== null;
 
 /** Every file of a job, also when the job itself lists only the first of them. */
 const outputsOf = async (client: Novitora, job: Job, signal: AbortSignal): Promise<FileObject[]> => {
@@ -112,6 +113,10 @@ const outputsOf = async (client: Novitora, job: Job, signal: AbortSignal): Promi
   for await (const file of client.jobs.outputs(job.id, {}, { signal })) all.push(file);
   return all;
 };
+
+/** A job can have a result and not show it in its own list. Nobody may hear "done" then, without a file. */
+const withResult = async (client: Novitora, job: Job, signal: AbortSignal): Promise<Job> =>
+  mainOf(job).length > 0 ? job : { ...job, outputs: await outputsOf(client, job, signal) };
 
 /** The API names a ZIP by what it was asked for, or by the first file it read. */
 const zipOf = ({ options, inputs }: Job): string => {
@@ -208,14 +213,14 @@ export const checkFree = async (path: string, overwrite: boolean): Promise<void>
 /** Writes what a job made into the pipe. False when it made no file. */
 export const pipeJob = async (
   client: Novitora,
-  job: Job,
+  ended: Job,
   ends: Ends,
   signal: AbortSignal,
   tell: (text: string) => void,
 ): Promise<boolean> => {
-  const count = mainOf(job).length;
-  if (count === 0) return false;
-  if (count > 1) tell("The result is several files, so a ZIP goes into the pipe.");
+  const job = await withResult(client, ended, signal);
+  if (!hasResult(job)) return false;
+  if (mainOf(job).length > 1) tell("The result is several files, so a ZIP goes into the pipe.");
   await sendOn(await client.download(job, { signal }), ends, signal);
   return true;
 };
@@ -226,7 +231,7 @@ export const pipeJob = async (
  */
 export const saveJob = async (
   client: Novitora,
-  job: Job,
+  ended: Job,
   place: Place,
   signal: AbortSignal,
   { claimed = new Set<string>(), isKnown = false } = {},
@@ -243,11 +248,10 @@ export const saveJob = async (
     }
     return save(download, path);
   };
+  const job = await withResult(client, ended, signal);
   if (isMisnamed(job, place))
     throw new NovitoraError("The result is several files. End --out with .zip, or with / and add --each.");
-  if (!place.each) {
-    return mainOf(job).length === 0 ? [] : [await keep(await client.download(job, { signal }))];
-  }
+  if (!place.each) return hasResult(job) ? [await keep(await client.download(job, { signal }))] : [];
   const paths: string[] = [];
   for (const file of await outputsOf(client, job, signal)) {
     const path = pathFor(place, file.name);

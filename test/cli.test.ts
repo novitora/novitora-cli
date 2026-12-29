@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXIT_FAILED, EXIT_NOT_READY, EXIT_OK, EXIT_REFUSED, EXIT_STOPPED, EXIT_USAGE, run } from "../src/index.js";
 import { pathFor } from "../src/results.js";
 import { VERSION } from "../src/version.js";
-import { Api, type Refusal } from "./api.js";
+import { Api, type Job, type Refusal } from "./api.js";
 import { FIRST, holdToSchema, SCHEMA } from "./schema.js";
 
 const KEY = "nvt_live_eu_topsecret";
@@ -938,6 +938,38 @@ describe("options and facts", () => {
     for (const wrong of ["", "a.pdf/x/"])
       expect((await cli([..."jobs wait job_4 --max-wait 0 --out".split(" "), wrong])).exit).toBe(EXIT_USAGE);
     expect((await cli("jobs wait job_4 --max-wait 0 --out a.pdf")).err).toContain("a.pdf exists");
+  });
+
+  it("never says that it is done without the result, also when the job does not list it", async () => {
+    await put(["a.docx", "b.docx", "3-pages.pdf"]);
+    await cli("convert a.docx b.docx --to pdf --no-wait --concurrency 1");
+    await cli("convert 3-pages.pdf --to png --no-wait");
+    const change = (id: string, make: (job: Job) => object) => {
+      const job = api.jobs.get(id) as Job;
+      Object.assign(job, make(job));
+    };
+    change("job_1", () => ({ outputs: [], download_url: null }));
+    change("job_2", ({ outputs }) => ({ outputs: [{ ...outputs[0], label: "text" }] }));
+    for (const [id, name] of Object.entries({ job_1: "a.pdf", job_2: "b.pdf" })) {
+      expect((await cli(`jobs wait ${id} --out ./`)).out).toBe(`${name}\n`);
+      expect((await cli(`jobs wait ${id} --out -`)).out).toBe(`${id} ${name}`);
+    }
+    change("job_3", () => ({ outputs: [] }));
+    expect((await cli("jobs wait job_3 --out cover.png")).err).toContain("several files");
+    expect((await cli("jobs wait job_3 --out -")).err).toContain("ZIP");
+  });
+
+  it("extra files alone are no result, also when the job does not list them", async () => {
+    await put(["a.docx"]);
+    await cli("convert a.docx --to pdf --no-wait");
+    const job = api.jobs.get("job_1") as Job;
+    Object.assign(job.outputs[0] as object, { label: "text" });
+    Object.assign(job, { outputs: [], download_url: null, data: { pages: 1 } });
+    for (const out of ["./", "-"]) {
+      const { exit, out: said } = await cli(`jobs wait job_1 --out ${out}`);
+      expect({ exit, said: JSON.parse(said) }).toEqual({ exit: EXIT_OK, said: { pages: 1 } });
+    }
+    expect(await all()).toEqual(["a.docx"]);
   });
 
   it("runs a tool that is newer than itself, and one with a file beside the main one", async () => {

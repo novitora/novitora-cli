@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import type { components } from "@novitora/sdk/node";
 
-type Job = components["schemas"]["Job"];
+export type Job = components["schemas"]["Job"];
 type FileObject = components["schemas"]["FileObject"];
 
 /** A start as the API got it. */
@@ -203,9 +203,14 @@ export class Api {
       const error = { code: "job_canceled", message: "It was canceled." };
       Object.assign(job, { status: "canceled", error, outputs: [], output_count: 0, download_url: null, credits: 0 });
     }
+    const all = this.outputsOf(job);
+    if (action === "content") {
+      const main = all.filter(({ label }) => label === null);
+      if (main.length === 0) return refusal({ status: 409, code: "job_has_no_files" });
+      return this.download(main.length === 1 ? `${job.id}-0` : `${job.id}-zip`, request.signal);
+    }
     if (action !== "outputs") return json(job);
     const from = Number(query.cursor ?? 0);
-    const all = this.outputsOf(job);
     return json({ data: all.slice(from, from + 100), next_cursor: from + 100 < all.length ? `${from + 100}` : null });
   };
 
