@@ -44,6 +44,9 @@ const field = (name: string, accepts: string[], min_files = 1, max_files = 1) =>
   required: min_files > 0,
 });
 type Field = ReturnType<typeof field>;
+const PRICE = { credits: 1, extra_credits: 1, unit: "run_minute" as string | null, unit_size: 1 as number | null };
+/** Two credits for the first minute, as between Word and PDF. */
+const isDear = (from: string | undefined, to: unknown): boolean => from === "md" && to === "pdf";
 const tool = (name: string, file_fields: Field[], options: string[] = [], required: string[] = [], more = {}) => {
   const plain = (names: string[]) => Object.fromEntries(names.map((one) => [one, { type: "string" }]));
   const needed = [...file_fields.filter((one) => one.required).map((one) => one.name), ...required];
@@ -54,6 +57,8 @@ const tool = (name: string, file_fields: Field[], options: string[] = [], requir
     description: `What ${name} does.`,
     returns_files: true,
     returns_data: false,
+    price: PRICE,
+    max_run_seconds: 900,
     file_fields,
     needs_one_of: [] as string[],
     input_schema: { type: "object", additionalProperties: false, required: needed, properties: plain(names) },
@@ -84,6 +89,7 @@ const TOOLS = [
   ),
   tool("draw-chart", [field("logo", PICTURES, 0)], ["title"]),
   tool("file-info", [field("file", Object.keys(FORMATS))], [], [], { returns_files: false, returns_data: true }),
+  tool("read-statement", [field("file", ["pdf"])], [], [], { price: { ...PRICE, unit: "page" } }),
   tool("make-speech", [field("file", ["docx", "md"], 0)], ["text"], [], { needs_one_of: ["file", "text"] }),
   tool("merge-pdf", [field("files", ["pdf"], 2, 50)]),
   tool("ocr-pdf", [field("file", ["pdf"])]),
@@ -109,6 +115,13 @@ const makes = ({ tool, options, files }: Start): [name: string, label: string | 
   const names = count === 1 ? [stem] : Array.from({ length: count }, (_, at) => `${stem}-${at + 1}`);
   const extra: [string, string][] = ["ocr-pdf", "read-pages"].includes(tool) ? [[`${stem}.txt`, "text"]] : [];
   return [...names.map((one): [string, null] => [`${one}.${format}`, null]), ...extra];
+};
+
+/** What a job costs: a credit for each minute, and `3-minutes.pdf` takes three. */
+const costOf = ({ options, files }: Start): number => {
+  const [first = ""] = files.map(([, name]) => name);
+  const minutes = Number(/(\d+)-minutes/.exec(first)?.[1] ?? 1);
+  return minutes + (isDear(extname(first).slice(1), options.to) ? 1 : 0);
 };
 
 /** A ZIP as simple as one can be: nothing in it is made smaller. */
@@ -169,12 +182,21 @@ export class Api {
   onDownload: (count: number) => void = () => {};
   /** The API's names for results, when a test wants other ones. */
   nameOf = (name: string): string => name;
+  /** What `GET /v1/account` says beside its id. */
+  account: Record<string, unknown> = { test: false, credits: { available: 5, held: 0 }, caller: { caps: [] } };
+  /** Turns any call away, or breaks it off when it throws. */
+  onCall: (url: URL) => Refusal | undefined = () => undefined;
+  /** How often a job has to be asked for until it has ended. */
+  looks = 0;
+  /** What `file-info` finds. */
+  facts: Record<string, unknown> = { format: "pdf" };
+  private readonly running = new Map<string, { end: Job; left: number }>();
   private busy = 0;
   private downloads = 0;
   private readonly keys = new Map<string, { request: string; id: string }>();
   private readonly results = new Map<string, { name: string; content: Buffer }>();
 
-  /** Jobs that somebody paid for. */
+  /** What all jobs cost together. */
   get paid(): number {
     return [...this.jobs.values()].reduce((sum, job) => sum + job.credits, 0);
   }
@@ -183,6 +205,8 @@ export class Api {
     const request = new Request(address, init);
     const url = new URL(request.url);
     this.requests.push({ method: request.method, url, headers: request.headers });
+    const no = this.onCall(url);
+    if (no) return refusal(no);
     if (url.host === "files.test") return this.download(url.pathname.slice(1), request.signal);
     const [, , group, id, action] = url.pathname.split("/").map(decodeURIComponent);
     const query = Object.fromEntries(url.searchParams);
@@ -191,10 +215,15 @@ export class Api {
       return id ? this.describe(id, query) : json({ data: TOOLS, next_cursor: null });
     }
     if (group === "formats") return json({ data: formatsFor(query), next_cursor: null });
-    if (group === "account") return json({ id: "acct_1", credits: { available: 5, held: 0 } });
+    if (group === "account") return json({ id: "acct_1", ...this.account });
     if (group === "jobs" && id === undefined) return this.list(query);
     const job = this.jobs.get(id ?? "");
     if (group !== "jobs" || !job) return refusal({ status: 404, code: "not_found" });
+    const one = this.running.get(job.id);
+    if (one && --one.left <= 0) {
+      this.running.delete(job.id);
+      Object.assign(job, one.end);
+    }
     if (request.method === "DELETE") {
       this.jobs.delete(job.id);
       return json(null, 204);
@@ -234,7 +263,8 @@ export class Api {
       return refusal({ status: 422, code: "unsupported_conversion" }, "to", `We cannot make "${to}" files.`);
     const { properties } = found.input_schema;
     const input_schema = { ...found.input_schema, properties: { ...properties, to: { enum: [target] } } };
-    return json({ ...found, input_schema });
+    const price = isDear(from_format, target) ? { ...PRICE, credits: 2 } : PRICE;
+    return json({ ...found, input_schema, price });
   }
 
   private list({ reference, status, tool: name }: Record<string, string>): Response {
@@ -284,13 +314,19 @@ export class Api {
     if (no) return refusal(no);
     const asked = JSON.stringify([start, contents]);
     const known = this.keys.get(start.key);
-    if (known) {
+    // What failed is free, and so is its key.
+    if (known && this.jobs.get(known.id)?.status !== "failed") {
       if (known.request !== asked) return refusal({ status: 422, code: "idempotency_key_reused" });
       const job = this.jobs.get(known.id);
       return job ? json(job, 201) : refusal({ status: 409, code: "already_deleted" });
     }
     const job = this.run(start);
-    if (job.status !== "failed") this.keys.set(start.key, { request: asked, id: job.id });
+    if (this.looks > 0) {
+      this.running.set(job.id, { end: { ...job }, left: this.looks });
+      const none = { outputs: [], output_count: 0, download_url: null, data: null, error: null, credits: 0 };
+      Object.assign(job, { status: "running", ...none });
+    }
+    this.keys.set(start.key, { request: asked, id: job.id });
     // Whoever has gone does not hear of the job, but it is there.
     request.signal.throwIfAborted();
     return json(job, 201);
@@ -299,7 +335,11 @@ export class Api {
   private run(start: Start): Job {
     const id = `job_${this.jobs.size + 1}`;
     const names = start.files.map(([, name]) => name);
-    const code = FAILS.find(([word]) => names.some((name) => name.includes(word)))?.[1];
+    const cost = costOf(start);
+    const isTooDear = cost > Number(start.options.max_credits ?? cost);
+    const code = isTooDear
+      ? "max_credits_reached"
+      : FAILS.find(([word]) => names.some((name) => name.includes(word)))?.[1];
     const status = code ? "failed" : names.some((name) => name.includes("slow")) ? "running" : "succeeded";
     const job = {
       id,
@@ -310,10 +350,10 @@ export class Api {
       outputs: [] as FileObject[],
       output_count: 0,
       download_url: null as string | null,
-      data: start.tool === "file-info" ? { format: "pdf" } : start.tool === "ocr-pdf" ? { page_count: 1 } : null,
+      data: start.tool === "file-info" ? this.facts : start.tool === "ocr-pdf" ? { page_count: 1 } : null,
       error: code ? { code, message: "The file is damaged." } : null,
       warnings: [] as unknown[],
-      credits: status === "succeeded" ? 1 : 0,
+      credits: status === "succeeded" ? cost : 0,
       reference: start.options.reference ?? null,
       created_at: new Date().toISOString(),
     } as unknown as Job;

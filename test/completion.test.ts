@@ -43,7 +43,7 @@ describe("completion", () => {
     expect(await tab(["co"])).toEqual(["convert", "completion"]);
     expect(await tab(["jobs", ""])).toEqual(["list", "get", "wait", "cancel", "delete"]);
     expect(await tab(["completion", ""])).toEqual(["bash", "zsh", "fish", "powershell"]);
-    expect(await tab(["run", "re"])).toEqual(["read-pages", "remove-background"]);
+    expect(await tab(["run", "re"])).toEqual(["read-statement", "read-pages", "remove-background"]);
     expect(await tab(["tools", "split"])).toEqual(["split-pdf"]);
     expect(await tab(["run", "split-pdf", "a.pdf", "--ov"])).toEqual(["--overwrite"]);
     expect(await tab(["run", "split-pdf", "-O", "e"])).toEqual(["every="]);

@@ -31,6 +31,20 @@ patterns.
   nor that of a file which the run reads, whatever ending comes, and the order of the files changes nothing. Names from
   the API (links, ids, `--each`) keep clear of these, and `saveJob` refuses what is left.
 - **Everything that can be known is refused before a byte is sent** (`plan.ts`), with exit code 2.
+- **The price is never shown too high, the limit never passed:** "at least" adds up the lowest price of each new job
+  (`sayCost`), and each job that runs holds back the most it can still cost (`Budget`). That number goes with the job as
+  `max_credits`, but is no part of its name, so the next run can use another one. Two files with one name are one job:
+  with a budget they take turns (`inTurn`), so that only one of them holds something for it.
+- **What passes by itself is waited out, at one door** (`patience.ts`): a limit with an end, and a network that is away.
+  Everything else ends the file, or the run when it holds for all. A command with one file waits for neither: whoever
+  called it decides.
+- **The record comes first, the job second** (`takeUp` in `run.ts`): a line of `--record` is believed by the bytes, the
+  name, the tool and the options, wherever the results are. It holds no key, no link and no option: only a salted
+  fingerprint of the options, because one can be a password.
+- **`--exclude` holds back rather too much than too little** (`exclude.ts`): each file is compared by its own path and
+  by every folder above it, however it was found. Never by a second search: that would begin in another place.
+- **No sum across a wait:** `sum += await …` reads the old sum before it waits, and eight files at the same time lose
+  each other's part. Wait first, then add.
 - **Exit codes are a contract:** 0 done, 1 a file failed, 2 wrong command line, 3 key, credits or a limit, 4 not ready
   within `--max-wait`, 130 stopped.
 - **So is the form of `--json`,** in `output.schema.json`: whoever adds a field adds it there. Every test that runs with
@@ -70,11 +84,14 @@ patterns.
 
 `src/program.ts` the commands and flags · `src/plan.ts` which jobs a command line means, and every check before the
 start · `src/inputs.ts` files, folders, patterns and links · `src/run.ts` running them, what an earlier run made, exit
-codes · `src/results.ts` where a result goes and what may be replaced · `src/pipe.ts` what `-` stands for ·
+codes · `src/results.ts` where a result goes and what may be replaced · `src/cost.ts` prices, what the account has, and the
+budget of `--max-credits` · `src/record.ts` the file of `--record`, with `src/lock.ts` for one run at a time ·
+`src/earlier.ts` the jobs of earlier runs · `src/patience.ts` what is waited out · `src/watch.ts` which files have stopped
+growing · `src/exclude.ts` what stays out · `src/progress.ts` how far it is · `src/pipe.ts` what `-` stands for ·
 `src/doctor.ts` what can be wrong around it · `src/completion.ts` the Tab key · `src/webhooks/` the commands `listen` and
 `trigger`: `events.ts` what an event holds, `deliver.ts` one signed call and what came back, `near.ts` where it may go,
-`settings.ts` the secret of this computer · `src/cli.ts` the program itself ·
-`test/api.ts` a small Novitora in memory, which the tests in `test/cli.test.ts` run against · `test/live/` tests against
+`settings.ts` the secret of this computer · `src/cli.ts` the program itself · `test/api.ts` a small Novitora in memory, which
+`test/cli.test.ts` and `test/folder.test.ts` (big folders) run against · `test/live/` tests against
 a real API · `scripts/` build and release helpers · `.release/` pinned release tools.
 
 ## Ownership, Licence Boundary, and Attribution
