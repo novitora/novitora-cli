@@ -13,9 +13,10 @@ import {
   NovitoraError,
   PermissionDeniedError,
 } from "@novitora/sdk/node";
-import { infoOf, keyOf, oneLine, pathsOf, type Source } from "./inputs.js";
+import { infoOf, keyOf, oneLine, pathsOf, type Source, UsageError } from "./inputs.js";
+import type { Ends, PipedFile } from "./pipe.js";
 import { type Fields, fieldsOf, planTasks, type RunFlags, type Schema, type Task, toolOf } from "./plan.js";
-import { checkFolder, checkFree, goalsOf, placesOf, resultsHere, saveJob, stemOf } from "./results.js";
+import { checkFolder, checkFree, goalsOf, pipeJob, placesOf, resultsHere, saveJob, stemOf } from "./results.js";
 
 export const EXIT_OK = 0;
 export const EXIT_FAILED = 1;
@@ -28,7 +29,7 @@ export const EXIT_NOT_READY = 4;
 /** What a shell expects after Ctrl-C. */
 export const EXIT_STOPPED = 130;
 
-export interface Io {
+export interface Io extends Ends {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
   stdin: () => Promise<string>;
@@ -41,6 +42,8 @@ export interface Context {
   env: Record<string, string | undefined>;
   cwd: string;
   signal: AbortSignal;
+  /** What `-` stands for among the files. */
+  pipe: PipedFile;
 }
 
 /** One entry of `--json`: one job. */
@@ -75,6 +78,8 @@ const nameOfWork = async (apiKey: string, tool: string, fields: Fields, { files 
 export const describe = (error: unknown): NonNullable<Result["error"]> => {
   const { code, param, requestId } = error as { code?: unknown; param?: unknown; requestId?: unknown };
   const text = (value: unknown) => (error instanceof NovitoraError && typeof value === "string" ? value : null);
+  if (error instanceof UsageError)
+    return { message: error.message, code: "wrong_command", param: null, request_id: null };
   return {
     message: error instanceof Error ? error.message : String(error),
     code: text(code),
@@ -82,6 +87,18 @@ export const describe = (error: unknown): NonNullable<Result["error"]> => {
     request_id: text(requestId),
   };
 };
+
+/** An entry of `--json` before its job has begun. */
+export const blankResult = (inputs: string[] = []): Result => ({
+  inputs,
+  job_id: null,
+  status: "not_started",
+  outputs: [],
+  data: null,
+  credits: null,
+  warnings: [],
+  error: null,
+});
 
 /** A line about the work. */
 export const say = (io: Io, text: string): void => io.stderr(`novitora: ${oneLine(text)}\n`);
@@ -191,24 +208,30 @@ const isGone = (job: Job): boolean => job.outputs.some(({ status }) => status ==
 export const runTool = async (name: string, texts: string[], flags: RunFlags, context: Context): Promise<number> => {
   const { client, io, signal } = context;
   const tell = (text: string) => say(io, text);
+  if (flags.options === "-" && texts.includes("-"))
+    throw new UsageError(
+      "Only one thing can come through the pipe: a file or the options. Give the other one by its path or with --option.",
+    );
   const fields = await fieldsOf(flags, context.env, io.stdin);
   const tool = await toolOf(client, name, fields, signal);
   // `jpeg` is the same work as `jpg`: asked with a format, the API gives the one name that it has.
   const formats = (tool.input_schema as Schema).properties?.to?.enum;
   if (fields.to && formats?.length === 1) fields.to = formats[0];
   const plan = await planTasks(tool, fields, texts, flags, context, tell);
+  const looksBack = tool.returns_files && !fields.reference && flags.out !== "-";
+  if (texts.includes("-")) plan.checkFirst(looksBack);
+  await context.pipe.read(tool.max_file_size, signal);
   const nameOf = (task: Task): Promise<string> => nameOfWork(context.apiKey, tool.name, fields, task);
 
   // What an earlier run made is no new work, needs no other name, and does not count.
-  const found =
-    tool.returns_files && !fields.reference
-      ? await findEarlier(
-          plan.tasksOf(plan.sources),
-          nameOf,
-          { lanes: flags.concurrency, needsData: flags.json === true },
-          context,
-        )
-      : new Map<Source | undefined, { job: Job; paths: string[] }>();
+  const found = looksBack
+    ? await findEarlier(
+        plan.tasksOf(plan.sources),
+        nameOf,
+        { lanes: flags.concurrency, needsData: flags.json === true },
+        context,
+      )
+    : new Map<Source | undefined, { job: Job; paths: string[] }>();
   const isHere = new Set([...found.values()].flatMap(({ paths }) => paths.map(keyOf)));
   const own = plan.sources.filter(({ path }) => !path || !isHere.has(keyOf(path)));
   const left = plan.left + plan.sources.length - own.length;
@@ -239,17 +262,7 @@ export const runTool = async (name: string, texts: string[], flags: RunFlags, co
   const resultOf = (task: Task): Result => {
     const known = results.get(task);
     if (known) return known;
-    const inputs = task.files.map(([, one]) => one.shown);
-    const base = {
-      job_id: null,
-      status: "not_started",
-      outputs: [],
-      data: null,
-      credits: null,
-      warnings: [],
-      error: null,
-    };
-    const result: Result = { inputs, ...base };
+    const result = blankResult(task.files.map(([, one]) => one.shown));
     results.set(task, result);
     return result;
   };
@@ -272,7 +285,9 @@ export const runTool = async (name: string, texts: string[], flags: RunFlags, co
     } else open.push(task);
   }
   if (tool.returns_files && flags.wait) {
-    const folders = open.map(({ place }) => (place.file === undefined ? place.folder : dirname(place.file)));
+    const folders = open.flatMap(({ place }) =>
+      place.pipe ? [] : [place.file === undefined ? place.folder : dirname(place.file)],
+    );
     for (const folder of new Set(folders)) await checkFolder(folder);
   }
 
@@ -325,6 +340,10 @@ export const runTool = async (name: string, texts: string[], flags: RunFlags, co
       const ended = await client.run(tool.name, input, { ...options, ...maxWait, onUpdate: update });
       for (const one of ended.warnings) tell(`${about}${one.message}`);
       if (!hasEnded(ended)) throw new NotReadyError(flags.maxWait);
+      if (task.place.pipe && (await pipeJob(client, ended, io, signal, tell))) {
+        done++;
+        return;
+      }
       const isKnown = !flags.overwrite && found.get(firstOf(task))?.job.id === ended.id;
       const paths = await saveJob(client, ended, task.place, signal, { claimed, isKnown });
       give(task, paths);

@@ -47,10 +47,12 @@ try {
     "dist/cli.js",
     "dist/index.js",
     "dist/index.d.ts",
+    "output.schema.json",
   ];
   for (const path of required) if (!files.includes(path)) fail(`${path} is missing from the package`);
   const stray = files.filter(
-    (path) => !/^(LICENSE|NOTICE|README\.md|package\.json|npm-shrinkwrap\.json|dist\/.+)$/.test(path),
+    (path) =>
+      !/^(LICENSE|NOTICE|README\.md|package\.json|npm-shrinkwrap\.json|output\.schema\.json|dist\/.+)$/.test(path),
   );
   if (stray.length) fail(`files that should not ship: ${stray.join(", ")}`);
   if (files.some((path) => path.endsWith(".map"))) fail("source maps are in the package");

@@ -59,6 +59,12 @@ out hidden files, symbolic links, `node_modules` and what lies where `--out` poi
 `--out` the subfolders are kept: `letters/2026/may.docx` becomes `build/pdf/2026/may.pdf`. Put quotes around a pattern:
 then it means the same on every system. Eight files are worked on at the same time.
 
+A `-` stands for a pipe: as a file it reads one, and as `--out` it writes one. Say with `--from` what comes in.
+
+```sh
+cat report.docx | novitora convert - --from docx --to pdf --out - > report.pdf
+```
+
 The id of a job, such as `job_7Kq2`, stands for its result. So one tool can go on with what another made, also before
 that job has ended: `novitora run compress-pdf job_7Kq2 --out small.pdf`.
 
@@ -166,7 +172,10 @@ list instead, with an entry for each job:
 ]
 ```
 
-When a job failed, `error` has a `code` and a `message`. `data` holds what a tool such as `file-info` found.
+When a job failed, `error` has a `code` and a `message`. `data` holds what a tool such as `file-info` found. A wrong
+command answers in JSON too. The form of every answer is written down as a JSON Schema, in the file
+[`output.schema.json`](output.schema.json) of the package. We try to only add to it, and
+[this page](https://novitora.com/docs/api/stability) says how early you hear of anything else.
 
 | Exit code | Meaning                                                                |
 | --------- | ---------------------------------------------------------------------- |
@@ -193,32 +202,55 @@ The command uses `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and the certificates of
 another address of the API. One with `http://` sends the key and the files unencrypted: that is for a test, or for your
 own network.
 
+## When something does not work
+
+```sh
+novitora doctor
+```
+
+It looks at the version, the key, the credits, the proxy, the clock, the network and the folder, and says what to do
+about what is wrong. It shows no whole key, no link and no file name, so you can paste it into a mail to us. It names a
+newer version, and nothing is ever installed by itself.
+
+## The Tab key
+
+It completes commands, tools, options and formats. Put the line for your shell into its start file:
+
+| Shell      | Line                                                                |
+| ---------- | ------------------------------------------------------------------- |
+| bash       | `source <(novitora completion bash)`                                |
+| zsh        | `source <(novitora completion zsh)`, behind `compinit`              |
+| fish       | `novitora completion fish \| source`                                |
+| PowerShell | `novitora completion powershell \| Out-String \| Invoke-Expression` |
+
+With the bash of macOS use `eval "$(novitora completion bash)"`. The names come from the API and are kept for a day.
+
 ## All flags of `run` and `convert`
 
-| Flag                               |                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------ |
-| `-t, --to <format>`                | The format to make                                                 |
-| `-f, --from <format>`              | The format of the files, when their names do not say it            |
-| `-O, --option <name=value>`        | An option of the tool; repeat it for more                          |
-| `-E, --option-env <name=VARIABLE>` | An option from an environment variable                             |
-| `--options <json>`                 | Options as a JSON object; `-` reads it from the standard input     |
-| `-F, --file <field=path>`          | A file for another field of the tool, such as `subtitles=film.srt` |
-| `-o, --out <path>`                 | A folder for the results, or the file when there is one            |
-| `--each`                           | Save every file of a job on its own                                |
-| `--together`                       | One job with all the files                                         |
-| `--overwrite`                      | Replace files that exist                                           |
-| `--again`                          | Do the same work once more                                         |
-| `--json`                           | Print one JSON list                                                |
-| `--no-wait`                        | Only start the jobs, and print their ids                           |
-| `--max-wait <seconds>`             | Stop waiting for a job after this long                             |
-| `-c, --concurrency <number>`       | Files at the same time (8)                                         |
+| Flag                               |                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------- |
+| `-t, --to <format>`                | The format to make                                                  |
+| `-f, --from <format>`              | The format of the files, when their names do not say it             |
+| `-O, --option <name=value>`        | An option of the tool; repeat it for more                           |
+| `-E, --option-env <name=VARIABLE>` | An option from an environment variable                              |
+| `--options <json>`                 | Options as a JSON object; `-` reads it from the standard input      |
+| `-F, --file <field=path>`          | A file for another field of the tool, such as `subtitles=film.srt`  |
+| `-o, --out <path>`                 | A folder for the results, or the file when there is one; `-` a pipe |
+| `--each`                           | Save every file of a job on its own                                 |
+| `--together`                       | One job with all the files                                          |
+| `--overwrite`                      | Replace files that exist                                            |
+| `--again`                          | Do the same work once more                                          |
+| `--json`                           | Print one JSON list                                                 |
+| `--no-wait`                        | Only start the jobs, and print their ids                            |
+| `--max-wait <seconds>`             | Stop waiting for a job after this long                              |
+| `-c, --concurrency <number>`       | Files at the same time (8)                                          |
 
 ## Related
 
 The command is built on the Node.js library, [`@novitora/sdk`](https://www.npmjs.com/package/@novitora/sdk). There is
 also a [Python library](https://pypi.org/project/novitora/).
 
-Questions and bugs: [GitHub issues](https://github.com/novitora/novitora-cli/issues) or the
+Questions and bugs, best with what `novitora doctor` says: [GitHub issues](https://github.com/novitora/novitora-cli/issues) or the
 [help page](https://novitora.com/docs/api/help). Security reports: see [SECURITY.md](SECURITY.md).
 
 ## License

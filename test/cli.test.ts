@@ -10,6 +10,7 @@ import { EXIT_FAILED, EXIT_NOT_READY, EXIT_OK, EXIT_REFUSED, EXIT_STOPPED, EXIT_
 import { pathFor } from "../src/results.js";
 import { VERSION } from "../src/version.js";
 import { Api, type Refusal } from "./api.js";
+import { FIRST, holdToSchema, SCHEMA } from "./schema.js";
 
 const KEY = "nvt_live_eu_topsecret";
 const isRoot = process.getuid?.() === 0;
@@ -26,12 +27,22 @@ interface Around {
   env?: Record<string, string | undefined>;
   signal?: AbortSignal;
   stdin?: string;
+  /** What comes through the pipe, piece by piece. */
+  piped?: string[];
+  isTerminal?: { stdin: boolean; stdout: boolean };
+  /** Stands for the reader of the pipe. */
+  onBytes?: (count: number) => void | Promise<void>;
 }
 /** Runs a command line in the test's folder. Paths come back without that folder. */
-const cli = async (line: string | string[], { env, signal, stdin = "" }: Around = {}) => {
+const cli = async (
+  line: string | string[],
+  { env, signal, stdin = "", piped = [], isTerminal = { stdin: false, stdout: false }, onBytes }: Around = {},
+) => {
   let out = "";
   let err = "";
-  const exit = await run(typeof line === "string" ? line.split(" ") : line, {
+  let count = 0;
+  const args = typeof line === "string" ? line.split(" ") : line;
+  const exit = await run(args, {
     client: { fetch: api.fetch as typeof fetch },
     io: {
       stdout: (text) => {
@@ -41,11 +52,20 @@ const cli = async (line: string | string[], { env, signal, stdin = "" }: Around 
         err += text;
       },
       stdin: async () => stdin,
+      stdinBytes: async function* () {
+        for (const text of piped) yield Buffer.from(text);
+      },
+      stdoutBytes: async (bytes) => {
+        await onBytes?.(++count);
+        out += Buffer.from(bytes).toString("latin1");
+      },
+      isTerminal,
     },
     env: { NOVITORA_API_KEY: KEY, NOVITORA_BASE_URL: "https://api.test", ...env },
     cwd: dir,
     ...(signal ? { signal } : {}),
   });
+  holdToSchema(args, out);
   // In JSON a backslash of Windows is written twice.
   const plain = (text: string) => text.replace(/\\\\?/g, "/").replaceAll(`${dir.replaceAll(sep, "/")}/`, "");
   return { exit, out: plain(out), err: plain(err) };
@@ -856,7 +876,6 @@ describe("options and facts", () => {
       ],
       ["convert a.docx b.docx --to pdf --out x.pdf", "there are 2 results"],
       ["convert a.docx b.docx --to pdf --option file_name=x", "`file_name` names one result"],
-      ["convert a.docx --to pdf --out -", "results are not printed"],
       [["convert", "a.docx", "--to", "pdf", "--out", ""], "--out is empty"],
       ["convert a.docx --to pdf --out a.docx/x/", "a.docx is not a folder"],
       ["convert a.pdf --to png --each --out x.png", "--out has to be a folder"],
@@ -916,8 +935,8 @@ describe("options and facts", () => {
     // Whether the result can be saved it says at once, not after an hour of waiting.
     await put(["slow.docx"]);
     await cli("convert slow.docx --to pdf --no-wait");
-    for (const wrong of ["-", "a.pdf/x/"])
-      expect((await cli(`jobs wait job_4 --max-wait 0 --out ${wrong}`)).exit).toBe(EXIT_USAGE);
+    for (const wrong of ["", "a.pdf/x/"])
+      expect((await cli([..."jobs wait job_4 --max-wait 0 --out".split(" "), wrong])).exit).toBe(EXIT_USAGE);
     expect((await cli("jobs wait job_4 --max-wait 0 --out a.pdf")).err).toContain("a.pdf exists");
   });
 
@@ -1083,5 +1102,230 @@ describe("the other commands", () => {
     expect(await cli("--version")).toEqual({ exit: EXIT_OK, out: `${VERSION}\n`, err: "" });
     expect((await cli("run --help")).out).toContain("--concurrency <number>");
     expect((await cli("nonsense")).exit).toBe(EXIT_USAGE);
+  });
+});
+
+describe("pipes", () => {
+  it("reads a file from the pipe and writes the result into it", async () => {
+    const line = "convert - --from .DOCX --to pdf --out -";
+    expect(await cli(line, { piped: ["a", "b"] })).toEqual({ exit: EXIT_OK, out: "job_1 stdin.pdf", err: "" });
+    expect(api.starts[0]).toMatchObject({ files: [["file", "stdin.docx"]], options: { from_format: "docx" } });
+    // The same bytes are the same work, other bytes are not.
+    expect((await cli(line, { piped: ["ab"] })).out).toBe("job_1 stdin.pdf");
+    expect((await cli(line, { piped: ["abc"] })).out).toBe("job_2 stdin.pdf");
+    expect(api.paid).toBe(2);
+    expect(await all()).toEqual([]);
+    // A tool that has no option for the format hears it from the name.
+    expect((await cli("run compress-image - --from png --out small.png", { piped: ["x"] })).out).toBe("small.png\n");
+    expect(api.starts.at(-1)).toMatchObject({ files: [["file", "stdin.png"]] });
+    expect(api.starts.at(-1)?.options).not.toHaveProperty("from_format");
+    await put(["a.pdf"]);
+    expect((await cli("run merge-pdf a.pdf - --from pdf --out all.pdf", { piped: ["x"] })).exit).toBe(EXIT_OK);
+    expect(api.starts.at(-1)?.files.map(([, name]) => name)).toEqual(["a.pdf", "stdin.pdf"]);
+    expect((await cli("convert - --from docx --to pdf", { piped: ["y"] })).out).toBe("stdin.pdf\n");
+  });
+
+  it("leaves nothing of the pipe behind", async () => {
+    const before = process.env.TMPDIR;
+    await mkdir(join(dir, "tmp"));
+    vi.stubEnv("TMPDIR", join(dir, "tmp"));
+    vi.stubEnv("TEMP", join(dir, "tmp"));
+    try {
+      let there: string[] = [];
+      const start = api.fetch;
+      Object.assign(api, {
+        fetch: async (...args: Parameters<typeof start>) => {
+          if (args[1]?.method === "POST") there = await all();
+          return start(...args);
+        },
+      });
+      await cli("convert - --from docx --to pdf --out -", { piped: ["a"] });
+      expect(there).toHaveLength(1);
+      await cli("convert - --from docx --to pdf --out -", { piped: [] });
+      expect(await readdir(join(dir, "tmp"))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      expect(process.env.TMPDIR).toBe(before);
+    }
+  });
+
+  it("writes any result into the pipe, and says what else it has to say beside it", async () => {
+    await put(["12-pages.pdf", "a.docx"]);
+    const zip = await cli("run split-pdf 12-pages.pdf --option every=6 --out -");
+    expect(zip).toMatchObject({ exit: EXIT_OK, err: expect.stringContaining("a ZIP goes into the pipe") });
+    expect(zip.out.slice(0, 2)).toBe("PK");
+    expect(JSON.parse((await cli("run file-info a.docx --out -")).out)).toEqual({ format: "pdf" });
+    expect((await cli("run capture-webpage -O url=https://a.example --out -")).out).toContain("page.png");
+    await cli("convert a.docx --to pdf --no-wait");
+    expect((await cli("jobs wait job_4 --out -")).out).toBe("job_4 a.pdf");
+    // A file in the folder with the name of the result is in nobody's way.
+    await put(["a.pdf"]);
+    expect((await cli("convert a.docx --to pdf --out -")).out).toBe("job_4 a.pdf");
+    expect(await read("a.pdf")).toBe("about a.pdf");
+  });
+
+  it("shows text on a screen, and nothing else", async () => {
+    await put(["a.docx"]);
+    const isTerminal = { stdin: true, stdout: true };
+    expect((await cli("convert a.docx --to txt --out -", { isTerminal })).out).toBe("job_1 a.txt");
+    await put(["12-pages.pdf"]);
+    const line = "run split-pdf 12-pages.pdf --option every=6 --out -";
+    const { exit, out, err } = await cli(line, { isTerminal });
+    expect({ exit, out }).toEqual({ exit: EXIT_FAILED, out: "" });
+    expect(err).toContain("no text");
+    expect(err).toContain("jobs wait job_2");
+  });
+
+  it("is content when the reader has enough", async () => {
+    await put(["a.docx"]);
+    const onBytes = () => {
+      throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    };
+    expect(await cli("convert a.docx --to pdf --out -", { onBytes })).toEqual({ exit: EXIT_OK, out: "", err: "" });
+  });
+
+  it("lets no result steer the screen", async () => {
+    await put(["a.docx"]);
+    const real = api.fetch;
+    // The sign for `clear the screen` comes in two pieces, and so does the letter behind it.
+    const body = () =>
+      new ReadableStream({
+        start(to) {
+          for (const piece of [[97, 98], [27], [91, 50, 74, 9, 0xd0], [0xb6, 10, 0xe9]])
+            to.enqueue(Uint8Array.from(piece));
+          to.close();
+        },
+      });
+    Object.assign(api, {
+      fetch: async (...args: Parameters<typeof real>) => {
+        const answer = await real(...args);
+        return answer.headers.get("content-type")?.includes("json") ? answer : new Response(body(), answer);
+      },
+    });
+    const line = "convert a.docx --to txt --out -";
+    const shown = await cli(line, { isTerminal: { stdin: true, stdout: true } });
+    expect(shown).toMatchObject({ exit: EXIT_OK, err: "" });
+    expect(Buffer.from(shown.out, "latin1").toString()).toBe("ab\uFFFD[2J\tж\n\uFFFD");
+    expect((await cli(line)).out).toContain("\u001b[2J");
+  });
+
+  it("stops while the reader takes nothing", async () => {
+    await put(["a.docx"]);
+    const stop = new AbortController();
+    const onBytes = () => {
+      setTimeout(() => stop.abort(), 5);
+      return new Promise<void>(() => {});
+    };
+    const { exit } = await cli("convert a.docx --to pdf --out -", { onBytes, signal: stop.signal });
+    expect(exit).toBe(EXIT_STOPPED);
+  });
+
+  it("sends nothing when the place of the result is taken", async () => {
+    const line = "convert - --from docx --to pdf";
+    expect((await cli(line, { piped: ["a"] })).out).toBe("stdin.pdf\n");
+    const { exit, err } = await cli(line, { piped: ["b"] });
+    expect({ exit, err }).toEqual({ exit: EXIT_FAILED, err: expect.stringContaining("stdin.pdf exists") });
+    expect(api.starts).toHaveLength(1);
+    await put(["old/stdin.docx"]);
+    const both = await cli("convert - old/stdin.docx --from docx --to pdf --out new/", { piped: [] });
+    expect(both).toMatchObject({ exit: EXIT_USAGE, err: expect.stringContaining("the same names") });
+  });
+
+  it("refuses what no pipe can do, before anything is sent", async () => {
+    await put(["a.docx", "b.docx", "film.mp4"]);
+    const wrong: [line: string, says: string, around?: Around][] = [
+      ["convert - --to pdf", "--from"],
+      ["convert - --from docx --to pdf", "Nothing came through the pipe", { piped: [] }],
+      ["convert - --from docx --to pdf", "there is none", { isTerminal: { stdin: true, stdout: true } }],
+      ["convert - - --from docx --to pdf --out x", "only once"],
+      ["convert - --from docx --options - --to pdf", "a file or the options"],
+      ["run add-subtitles film.mp4 --file subtitles=-", "not one of --file"],
+      ["convert a.docx b.docx --to pdf --out -", "one result"],
+      ["convert - a.docx --from docx --to pdf --out -", "one result", { piped: [] }],
+      ["convert - a.docx --from docx --to pdf --out all.pdf", "is one file", { piped: [] }],
+      ["convert - a.docx --from docx --to pdf --each", "--out", { piped: [] }],
+      ["run merge-pdf - --from pdf --out all.pdf", "takes 2 to", { piped: [] }],
+      ["convert a.docx --to pdf --out - --json", "standard output"],
+      ["convert a.docx --to pdf --out - --no-wait", "--no-wait"],
+      ["convert a.docx --to pdf --out - --each", "--each"],
+      ["jobs wait job_1 --out - --json", "standard output"],
+    ];
+    for (const [line, says, around = { piped: ["x"] }] of wrong) {
+      const { exit, err } = await cli(line, around);
+      expect({ line, exit, err }).toEqual({ line, exit: EXIT_USAGE, err: expect.stringContaining(says) });
+    }
+    expect(api.starts).toEqual([]);
+  });
+
+  it("does not read a pipe that never ends to its end", async () => {
+    const real = api.fetch;
+    Object.assign(api, {
+      fetch: async (...args: Parameters<typeof real>) => {
+        const answer = await real(...args);
+        if (!String(args[0]).includes("/v1/tools/convert")) return answer;
+        return Response.json({ ...((await answer.json()) as object), max_file_size: 3 });
+      },
+    });
+    const { exit, err } = await cli("convert - --from docx --to pdf", { piped: ["ab", "cd", "ef"] });
+    expect({ exit, err }).toEqual({ exit: EXIT_USAGE, err: expect.stringContaining("More than 3 bytes") });
+  });
+});
+
+describe("--json", () => {
+  it("answers in JSON when the line is wrong, the key is refused or somebody stops it", async () => {
+    const wrong = (await cli("convert nowhere.docx --to pdf --json")).out;
+    expect(JSON.parse(wrong)).toMatchObject([
+      { inputs: [], job_id: null, status: "not_started", error: { code: "wrong_command" } },
+    ]);
+    for (const line of ["convert --nonsense --json", "run --json", "jobs wait --json", "convert a --max-wait x --json"])
+      expect(JSON.parse((await cli(line)).out)).toMatchObject([{ error: { code: "wrong_command" } }]);
+    for (const line of ["nonsense --json", "tools nonsense --json", "jobs list --limit x --json", "doctor x --json"])
+      expect(JSON.parse((await cli(line)).out)).toMatchObject({ error: { code: "wrong_command" } });
+    expect(JSON.parse((await cli("jobs get job_9 --json")).out)).toMatchObject({
+      error: { code: "not_found", request_id: "req_1" },
+    });
+    const signal = AbortSignal.abort();
+    expect(await cli("convert a.docx --to pdf --json", { signal })).toMatchObject({
+      exit: EXIT_STOPPED,
+      out: expect.stringContaining('"stopped"'),
+    });
+    // Without it nothing but the results goes to the standard output.
+    expect((await cli("convert nowhere.docx --to pdf")).out).toBe("");
+    // Behind `--` it is the name of a file.
+    expect((await cli("convert --to pdf -- --json")).out).toBe("");
+  });
+
+  it("has one form for everything about jobs, the account, tools and formats", async () => {
+    await put(["a.docx", "slow.docx", "damaged.docx"]);
+    await cli("convert a.docx slow.docx damaged.docx --to pdf --no-wait --concurrency 1 --json");
+    const wait = async (line: string) => {
+      const { exit, out } = await cli(`jobs wait ${line} --json`);
+      return { exit, ...JSON.parse(out)[0] };
+    };
+    expect(await wait("job_1")).toMatchObject({ exit: EXIT_OK, inputs: ["a.docx"], outputs: ["a.pdf"], error: null });
+    expect(await wait("job_1")).toMatchObject({ exit: EXIT_FAILED, job_id: "job_1", error: { code: null } });
+    expect(await wait("job_2 --max-wait 0")).toMatchObject({ exit: EXIT_NOT_READY, status: "running" });
+    expect(await wait("job_3")).toMatchObject({ exit: EXIT_FAILED, error: { code: "file_damaged" } });
+    for (const line of ["jobs list", "jobs get job_1", "jobs cancel job_2", "jobs delete job_1", "account"])
+      expect((await cli(`${line} --json`)).exit).toBe(EXIT_OK);
+    for (const line of ["tools", "tools convert", "formats"]) expect((await cli(`${line} --json`)).exit).toBe(EXIT_OK);
+  });
+
+  it("only ever adds to its form", () => {
+    type Form = { [key: string]: unknown };
+    const isForm = (value: unknown): value is Form => typeof value === "object" && value !== null;
+    /** Everything that a program can build on, by its place in the schema. */
+    const promises = (form: Form, place = ""): string[] =>
+      Object.entries(form).flatMap(([name, value]) => {
+        if (name === "description" || name === "title") return [];
+        if (name === "required" || name === "enum" || name === "type")
+          return [value].flat().map((one) => `${place}/${name}: ${one}`);
+        if (Array.isArray(value)) return value.flatMap((one) => (isForm(one) ? promises(one, `${place}/${name}`) : []));
+        return isForm(value)
+          ? [`${place}/${name}`, ...promises(value, `${place}/${name}`)]
+          : [`${place}/${name}: ${value}`];
+      });
+    const now = new Set(promises(SCHEMA));
+    expect(promises(FIRST).filter((one) => !now.has(one))).toEqual([]);
   });
 });

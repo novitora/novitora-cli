@@ -7,6 +7,7 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { type FileInput, fromPath } from "@novitora/sdk/node";
 import { glob, isDynamicPattern } from "tinyglobby";
+import type { PipedFile } from "./pipe.js";
 
 /** The command line itself is wrong: exit code 2, and nothing was sent. */
 export class UsageError extends Error {}
@@ -41,6 +42,8 @@ export interface Source {
   value: FileInput;
   /** Set for a file of this machine. */
   path?: string;
+  /** Its result is called after this one. A link or an id has none: the API names what comes of it. */
+  name?: string;
   /** The folder it had inside the folder or the pattern that was given, so that its result keeps it. */
   below: string;
   /** False for a link: what stands behind it can change. */
@@ -67,6 +70,7 @@ const local = (path: string, below = ""): Source => {
     shown: path,
     value: fromPath(path),
     path,
+    name: basename(path),
     below,
     fixed: true,
     identity: () => {
@@ -96,6 +100,28 @@ const linked = (text: string): Source => {
   };
 };
 
+/** What comes through the pipe. Its name says what it is, because nothing else does. */
+export const pipedIn = (pipe: PipedFile, format: unknown): Source => {
+  const ending = String(format ?? "")
+    .toLowerCase()
+    .replace(/^\./, "");
+  if (!/^\w+$/.test(ending)) throw new UsageError("Say with --from what comes through the pipe, such as --from docx.");
+  pipe.take();
+  const name = `stdin.${ending}`;
+  let known: Promise<string[]> | undefined;
+  return {
+    shown: "-",
+    value: { name, blob: () => fromPath(pipe.path).blob() },
+    name,
+    below: "",
+    fixed: true,
+    identity: () => {
+      known ??= sha256(pipe.path).then((sum) => [name, sum]);
+      return known;
+    },
+  };
+};
+
 /** A single file, a link or an id. Undefined when the text is none of them. */
 export const sourceOf = async (text: string, cwd: string): Promise<Source | undefined> => {
   // As a path it would be the current folder, with everything in it.
@@ -120,6 +146,8 @@ export interface FolderRules {
   /** What fits, in words, such as `that merge-pdf takes`. */
   wanted: string;
   warn: (text: string) => void;
+  /** The file that `-` stands for. */
+  piped: () => Source;
 }
 
 const endingOf = (path: string): string => extname(path).slice(1).toLowerCase();
@@ -199,11 +227,11 @@ const filesLike = async (text: string, cwd: string, rules: FolderRules): Promise
 export const expandInputs = async (texts: string[], cwd: string, rules: FolderRules): Promise<Source[]> => {
   const found = new Map<string, Source>();
   const add = (source: Source) => {
-    const key = source.path ?? (source.value as string);
+    const key = source.path ?? (typeof source.value === "string" ? source.value : source.shown);
     if (!found.has(key)) found.set(key, source);
   };
   for (const text of texts) {
-    const one = await sourceOf(text, cwd);
+    const one = text === "-" ? rules.piped() : await sourceOf(text, cwd);
     if (one) {
       add(one);
       continue;
