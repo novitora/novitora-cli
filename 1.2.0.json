@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.2.0",
+  "commit": "b442102fdfc744bd48f61cfa04b9b136c6e11ce6",
+  "files": {
+    "novitora-1.2.0.tgz": "sha512-IyhBIhZjtRq7LXe9XegWzgmUJ+SUMjfaDQyjdHV+q8nSYhx000+CyFUxcmmXJGeC1r5QdwN/PD67nTlBJQ3DdA=="
+  },
+  "pull_requests": {
+    "12": "receive webhooks on your own computer"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-29T21:44:14Z",
+  "key": "novitora-2026-1"
+}
