@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.5.1",
+  "commit": "ebda6a8ccbafa1f9cee9def3efe168f90de46094",
+  "files": {
+    "novitora-1.5.1.tgz": "sha512-EH0XNUuKJDwIGDoq3FkNz3I6RKc0SAdVJTRZBnujqTCVA2zlHwT6qoxgyRwgw722sT2/1m0eJFmyVcy8PvDDXA=="
+  },
+  "pull_requests": {
+    "19": "raise the Node.js library to 1.7.5"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-29T23:53:57Z",
+  "key": "novitora-2026-1"
+}
