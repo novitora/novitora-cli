@@ -1,0 +1,27 @@
+{
+  "package": "novitora",
+  "version": "1.0.0",
+  "commit": "c6be3f8523d3871a3d813442964ded8d361f77ca",
+  "files": {
+    "novitora-1.0.0.tgz": "sha512-hi3LooMYYvKr9SHI0SW8vrR32lG0Ax3ONIvsYCSV4yqwyPWv+PgoQqlHLVMliz02rE21PaqmOJgj9gT5QZtw0A=="
+  },
+  "pull_requests": {},
+  "other_commits": {
+    "ea2f0db": "the first release",
+    "693bc89": "the publish step gets the whole path of the file",
+    "c6be3f8": "the packages it needs are pinned to exact versions"
+  },
+  "new_packages": [
+    "@novitora/sdk",
+    "commander",
+    "fdir",
+    "picomatch",
+    "tinyglobby"
+  ],
+  "changed_workflows": [
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml"
+  ],
+  "signed_at": "2026-12-29T20:03:07Z",
+  "key": "novitora-2026-1"
+}
