@@ -205,7 +205,8 @@ describe("listen", () => {
     listening.stop();
     expect(await listening.exit).toBe(EXIT_STOPPED);
     expect(listening.said.out.trim().split("\n").length).toBe(wanted.length);
-    expect(listening.said.out).toMatch(/^\d\d:\d\d:\d\d {2}job\.succeeded {3}job_\d{18} {2}204 in \d+ ms\n/);
+    // Three are sent at the same time, so any of them can be the first line.
+    expect(listening.said.out).toMatch(/^\d\d:\d\d:\d\d {2}job\.succeeded {3}job_\d{18} {2}204 in \d+ ms$/m);
     expect(listening.said.err.match(/does not answer/g)?.length).toBe(1);
     expect(listening.said.err).toContain("the API answers again");
   });

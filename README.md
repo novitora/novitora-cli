@@ -209,14 +209,17 @@ list instead, with an entry for each job:
     "data": null,
     "credits": 2,
     "warnings": [],
+    "input_bytes": 48213,
+    "output_bytes": 91874,
     "from_record": false,
     "error": null
   }
 ]
 ```
 
-When a job failed, `error` has a `code` and a `message`. `data` holds what a tool such as `file-info` found. A wrong
-command answers in JSON too. The form of every answer is written down as a JSON Schema, in the file
+When a job failed, `error` has a `code` and a `message`. `data` holds what a tool such as `file-info` found.
+`input_bytes` and `output_bytes` are the sizes of its files and of its results, or null when there is none or nobody knows.
+A wrong command answers in JSON too. The form of every answer is written down as a JSON Schema, in the file
 [`output.schema.json`](output.schema.json) of the package. We try to only add to it, and
 [this page](https://novitora.com/docs/api/stability) says how early you hear of anything else.
 

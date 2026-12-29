@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
+import { createReadStream } from "node:fs";
 import { access, constants } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { type Download, type FileObject, type Job, type Novitora, NovitoraError, save } from "@novitora/sdk/node";
 import { infoOf, keyOf, oneLine, pathsOf, UsageError } from "./inputs.js";
 import { type Ends, sendOn } from "./pipe.js";
@@ -223,6 +225,43 @@ export const pipeJob = async (
   if (mainOf(job).length > 1) tell("The result is several files, so a ZIP goes into the pipe.");
   await sendOn(await client.download(job, { signal }), ends, signal);
   return true;
+};
+
+/** Are these copies all that the record says the job has made? */
+export const isWhole = async (
+  files: { name: string; path: string }[],
+  outputs: { path: string; size: number }[],
+): Promise<boolean> => {
+  const infos = await Promise.all(files.map(({ path }) => infoOf(path)));
+  // The record can come from another system, with other signs between its folders.
+  const nameOf = (path: string) => path.split(/[\\/]/).at(-1);
+  const isKept = ({ path, size }: { path: string; size: number }) =>
+    files.some(({ name }, at) => nameOf(path) === nameOf(name) && infos[at]?.isFile() && infos[at].size === size);
+  return files.length === outputs.length && outputs.every(isKept);
+};
+
+/** Puts copies in their place of what a job of an earlier run made. Gives their paths. */
+export const putBack = async (
+  files: { name: string; path: string }[],
+  place: Place,
+  claimed: Set<string>,
+): Promise<string[]> => {
+  const goals = files.map(({ name, path }) => ({ name, from: path, to: pathFor(place, name) }));
+  const keys = goals.map(({ to }) => keyOf(to));
+  if (new Set(keys).size < keys.length || keys.some((key) => claimed.has(key)))
+    throw new NovitoraError(`Two results of this run would be saved as one file in ${place.folder}.`);
+  for (const key of keys) claimed.add(key);
+  try {
+    for (const { to } of goals) await checkFree(to, place.overwrite);
+  } catch (error) {
+    for (const key of keys) claimed.delete(key);
+    throw error;
+  }
+  for (const { name, from, to } of goals) {
+    const stream = Readable.toWeb(createReadStream(from)) as unknown as Download["stream"];
+    await save({ name, stream, isZip: /\.zip$/i.test(name) } as Download, to);
+  }
+  return goals.map(({ to }) => to);
 };
 
 /**
