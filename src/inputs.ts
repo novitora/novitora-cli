@@ -159,6 +159,8 @@ export interface FolderRules {
   mayBeEmpty: boolean;
   /** The file that `-` stands for. */
   piped: () => Source;
+  /** Is told what found nothing, in the place of an error. */
+  nothingFound?: ((text: string) => void) | undefined;
 }
 
 const endingOf = (path: string): string => extname(path).slice(1).toLowerCase();
@@ -225,6 +227,12 @@ const search = async (
   return { files, held, hint };
 };
 
+/** Finding nothing is a slip, unless somebody said that it is not. */
+const noneFor = (text: string, { mayBeEmpty, nothingFound }: FolderRules): void => {
+  if (nothingFound) nothingFound(text);
+  else if (!mayBeEmpty) throw new UsageError(text);
+};
+
 const filesIn = async (text: string, folder: string, rules: Rules): Promise<Source[]> => {
   if (rules.needsOut) throw new UsageError(`${text} is a folder: say with --out where the results go.`);
   const { files: all, held, hint } = await search("**/*", folder, rules);
@@ -237,8 +245,7 @@ const filesIn = async (text: string, folder: string, rules: Rules): Promise<Sour
     const those = await fittingOf(held);
     return held.some((one) => those.has(endingOf(one)));
   };
-  if (taken.length === 0 && !rules.mayBeEmpty && !(await isEmptied()))
-    throw new UsageError(`There is no file in ${text} ${rules.wanted}.${hint}`);
+  if (taken.length === 0 && !(await isEmptied())) noneFor(`There is no file in ${text} ${rules.wanted}.${hint}`, rules);
   if (taken.length < all.length) {
     const left = all.filter((one) => !fitting.has(endingOf(one)));
     const kinds = [...new Set(left.map((one) => extname(one).toLowerCase() || "no ending"))].sort();
@@ -257,8 +264,7 @@ const filesLike = async (text: string, cwd: string, rules: Rules): Promise<Sourc
   while (depth > 0 && !(await infoOf(folderOf(depth)))?.isDirectory()) depth--;
   const folder = folderOf(depth);
   const { files, held, hint } = await search(withPlainParentheses(parts.slice(depth).join("/")), folder, rules);
-  if (files.length === 0 && !rules.mayBeEmpty && held.length === 0)
-    throw new UsageError(`No files match "${quotable(text)}".${hint}`);
+  if (files.length === 0 && held.length === 0) noneFor(`No files match "${quotable(text)}".${hint}`, rules);
   return files.map((one) => inside(folder, one));
 };
 
@@ -283,12 +289,14 @@ export const expandInputs = async (texts: string[], cwd: string, given: FolderRu
       (await filesIn(text, path, rules)).forEach(add);
       continue;
     }
-    if (!isDynamicPattern(text)) throw new UsageError(`No file at ${resolve(cwd, quotable(text))}.`);
+    if (!isDynamicPattern(text)) {
+      noneFor(`No file at ${resolve(cwd, quotable(text))}.`, { ...rules, mayBeEmpty: false });
+      continue;
+    }
     (await filesLike(text, cwd, rules)).forEach(add);
   }
-  if (found.size === 0 && exclusion.count > 0 && !rules.mayBeEmpty)
-    throw new UsageError("--exclude leaves out every file.");
-  if (found.size === 0 && !rules.mayBeEmpty) throw new UsageError("There is only the record of this command here.");
+  if (found.size === 0 && exclusion.count > 0) noneFor("--exclude leaves out every file.", rules);
+  else if (found.size === 0 && !rules.nothingFound) noneFor("There is only the record of this command here.", rules);
   if (exclusion.count > 0) rules.warn(`${plural(exclusion.count, "file")} left out by --exclude.`);
   for (const one of found.size > 0 ? exclusion.unused : []) rules.warn(`--exclude "${one}" fits none of the files.`);
   return [...found.values()];

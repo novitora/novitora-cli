@@ -31,7 +31,17 @@ import {
 } from "./plan.js";
 import { Progress } from "./progress.js";
 import { type Line, RunRecord, withoutLinks } from "./record.js";
-import { checkFolder, checkFree, goalsOf, pipeJob, placesOf, resultsHere, saveJob } from "./results.js";
+import {
+  checkFolder,
+  checkFree,
+  goalsOf,
+  isWhole,
+  pipeJob,
+  placesOf,
+  putBack,
+  resultsHere,
+  saveJob,
+} from "./results.js";
 import { PACE, type Pace, Settling } from "./watch.js";
 import { bytes, count, plural } from "./words.js";
 
@@ -65,6 +75,16 @@ export interface Context {
   pace?: Pace;
   /** What `-` stands for among the files. */
   pipe: PipedFile;
+  restore?: Restore | undefined;
+  nothingFound?: ((text: string) => void) | undefined;
+}
+
+/** The files of a job that an earlier run has done, by the names that they have, and where a copy of each lies. */
+export type Restore = (line: Line) => Promise<{ name: string; path: string }[] | undefined>;
+
+interface Copy {
+  line: Line;
+  files: { name: string; path: string }[];
 }
 
 /** One entry of `--json`: one job. */
@@ -78,6 +98,10 @@ export interface Result {
   /** What the job cost, also when an earlier run paid for it. */
   credits: number | null;
   warnings: unknown[];
+  /** How big its files are together. Null when nobody knows, as with a link that was not read. */
+  input_bytes: number | null;
+  /** How big its results are together. Null when it made none. */
+  output_bytes: number | null;
   /** True when nothing was sent, because the file of `--record` says that it is done. */
   from_record: boolean;
   error: { message: string; code: string | null; param: string | null; request_id: string | null } | null;
@@ -122,6 +146,8 @@ export const blankResult = (inputs: string[] = []): Result => ({
   data: null,
   credits: null,
   warnings: [],
+  input_bytes: null,
+  output_bytes: null,
   from_record: false,
   error: null,
 });
@@ -177,6 +203,18 @@ const isGone = (job: Job): boolean =>
 
 /** How long a run waits for a network that is away. With `--watch` it has no end: a night is nothing special there. */
 const LONGEST_BREAK_MS = 5 * 60_000;
+
+const sumOf = (sizes: number[]): number | null => {
+  if (sizes.length === 0) return null;
+  const sum = sizes.reduce((all, one) => all + one, 0);
+  return Number.isFinite(sum) ? sum : null;
+};
+
+/** How big files are together. Null when there is none, and when one of them is not there or lies elsewhere. */
+const sizeOf = async (paths: (string | undefined)[]): Promise<number | null> => {
+  const infos = await Promise.all(paths.map((path) => (path === undefined ? undefined : infoOf(path))));
+  return sumOf(infos.map((info) => info?.size ?? Number.NaN));
+};
 
 const isFree = (path: string, overwrite: boolean): Promise<boolean> =>
   checkFree(path, overwrite).then(
@@ -248,13 +286,14 @@ export const runTool = async (name: string, texts: string[], flags: RunFlags, co
   const first = await plan.look();
   if (first.sources.some(({ shown }) => shown === "-"))
     plan.checkFirst(first.sources, tool.returns_files && !fields.reference && !plan.out.pipe);
-  await context.pipe.read(tool.max_file_size, signal);
+  const isIdle = context.nothingFound !== undefined && plan.lacksFiles(first.sources);
+  if (!isIdle) await context.pipe.read(tool.max_file_size, signal);
   let record = flags.watch ? RunRecord.inMemory() : undefined;
   if (path !== undefined) record = await RunRecord.open(path, { isReader: flags.dryRun === true, warn, signal });
   const run = new Run(tool, fields, flags, plan, record, progress, { ...context, io });
   try {
     if (flags.watch && !flags.dryRun) await run.watch(first.sources);
-    else await run.takeUp(first.sources, first.left);
+    else if (!isIdle) await run.takeUp(first.sources, first.left);
     return run.end();
   } finally {
     progress.stop();
@@ -386,7 +425,7 @@ class Run {
   /** Finds out what is done already, says what the rest will cost, and does it. */
   async takeUp(sources: Source[], leftBefore: number): Promise<void> {
     const { flags, plan, context } = this;
-    const { signal } = context;
+    const { signal, restore } = context;
     const isFirst = this.total === 0;
     for (const { path } of sources) this.forget(path);
 
@@ -408,6 +447,8 @@ class Run {
       if (!line) continue;
       const paths = await this.pathsHere(line);
       saved.set(line, paths);
+      // What is kept elsewhere was made in another folder, or in this one before it was emptied: there nothing is a result.
+      if (restore) continue;
       const own = new Set(line.inputs.map(({ path }) => keyOf(path)));
       for (const path of paths) if (!own.has(keyOf(path))) isHere.add(keyOf(path));
     }
@@ -421,7 +462,8 @@ class Run {
     const wanted = new Set<Source | undefined>(own);
     // A tool that makes something out of words alone has no file, and its line counts as well.
     for (const [one, line] of byRecord)
-      if (line && (sources.length === 0 || wanted.has(one))) stays.set(one, saved.get(line) ?? []);
+      if (line && (sources.length === 0 || wanted.has(one)))
+        if (!restore || flags.dryRun || line.outputs.length === 0) stays.set(one, saved.get(line) ?? []);
     const tasks = plan
       .tasksOf([...around, ...own], new Map([...this.settled, ...stays]))
       .filter((task) => wanted.has(firstOf(task)) || task.files.length === 0 || around.length === 0);
@@ -432,6 +474,17 @@ class Run {
       this.settled.set(first, stays.get(first) ?? [shapeOf(task)]);
       this.sourceAt.set(first.path as string, first);
     }
+    await this.weigh(tasks);
+    /** What was done in an earlier run, and only has to be put in its place. */
+    const copies = new Map<Task, Copy>();
+    if (restore)
+      await inLanes(tasks, flags.concurrency, async (task) => {
+        const line = byRecord.get(firstOf(task));
+        if (!line || stays.has(firstOf(task)) || task.place.pipe || signal.aborted) return;
+        // A store that fails is one that has nothing.
+        const files = await restore(line).catch(() => undefined);
+        if (files && (await isWhole(files, line.outputs))) copies.set(task, { line, files });
+      });
     const isOpen = (task: Task) => !stays.has(firstOf(task));
     const open = tasks.filter(isOpen);
     if (this.tool.returns_files && flags.wait) {
@@ -450,28 +503,37 @@ class Run {
       const line = byRecord.get(first);
       const job = found.get(first)?.job;
       if (line) {
-        const { status, job_id, credits, data = null, warnings = [] } = line;
-        Object.assign(result, { status, job_id, credits, data, warnings, from_record: true });
-        this.recorded++;
+        this.believe(result, line);
       } else if (job) {
         this.note(task, job);
         this.kept++;
         kept.push([task, job]);
       }
-      this.give(task, stays.get(first) ?? []);
+      await this.give(task, stays.get(first) ?? []);
       if (line && !flags.dryRun) this.giveData(result.data);
     }
     if (!flags.dryRun) for (const [task, job] of kept) await this.writeLine(task, job, this.resultOf(task).outputs);
 
-    if (flags.dryRun || (isFirst && open.length > 1)) await this.sayCost(open);
+    const copied = open.filter((task) => copies.has(task));
+    const fresh = open.filter((task) => !copies.has(task));
+    if (flags.dryRun || (isFirst && open.length > 1)) await this.sayCost(fresh);
     if (flags.dryRun) return this.showNames(open);
     this.progress.kept = this.kept + this.recorded;
     this.progress.total += open.length;
     if (open.length > 1) this.progress.start();
-    await inLanes(open, flags.concurrency, async (task) => {
-      if (!signal.aborted) await this.inLane(() => this.inTurn(task, () => this.work(task, found.get(firstOf(task)))));
-      if (flags.watch) this.results.delete(task);
-    });
+    // What costs nothing first: it does not wait for the others, and a full disk shows before anything is paid.
+    for (const some of [copied, fresh])
+      await inLanes(some, flags.concurrency, async (task) => {
+        if (!signal.aborted)
+          await this.inLane(() => this.inTurn(task, () => this.work(task, found.get(firstOf(task)), copies.get(task))));
+        if (flags.watch) this.results.delete(task);
+      });
+  }
+
+  /** Takes over what the record says about a file. */
+  private believe(result: Result, { status, job_id, credits, data = null, warnings = [] }: Line): void {
+    Object.assign(result, { status, job_id, credits, data, warnings, from_record: true });
+    this.recorded++;
   }
 
   /** A file that has changed is new work, and its last result is not in the way of the next one. */
@@ -525,8 +587,12 @@ class Run {
     return result;
   }
 
-  private note(task: Task, { id, status, data, credits, warnings }: Job): void {
-    Object.assign(this.resultOf(task), { job_id: id, status, data, credits, warnings });
+  private note(task: Task, { id, status, data, credits, warnings, inputs, input_count }: Job): void {
+    const result = this.resultOf(task);
+    Object.assign(result, { job_id: id, status, data, credits, warnings });
+    const sizes = inputs.map(({ size }) => size ?? Number.NaN);
+    // Of a link only the job knows the size, and of very many files it names only the first.
+    if (result.input_bytes === null && sizes.length === input_count) result.input_bytes = sumOf(sizes);
   }
 
   /** Paths say what they are. Facts of several files do not, so those come as the list that `--json` prints. */
@@ -535,8 +601,17 @@ class Run {
     return json === true || (wait && !this.tool.returns_files && this.total > 1 && !watch);
   }
 
-  private give(task: Task, paths: string[]): void {
-    this.resultOf(task).outputs = paths;
+  /** Before anything is saved: a result can take the place of its own file. */
+  private async weigh(tasks: Task[]): Promise<void> {
+    await inLanes(tasks, 32, async (task) => {
+      this.resultOf(task).input_bytes = await sizeOf(task.files.map(([, { path }]) => path));
+    });
+  }
+
+  private async give(task: Task, paths: string[]): Promise<void> {
+    const result = this.resultOf(task);
+    result.outputs = paths;
+    if (paths.length > 0 && !this.flags.dryRun) result.output_bytes = await sizeOf(paths);
     if (!this.printsList) for (const path of paths) printPath(this.context.io, path);
   }
 
@@ -571,7 +646,10 @@ class Run {
       if (work) works.set(task, work);
     });
     context.signal.throwIfAborted();
-    return await record.linesOf(tasks.map((task) => works.get(task)));
+    return await record.linesOf(
+      tasks.map((task) => works.get(task)),
+      { isAnywhere: context.restore !== undefined },
+    );
   }
 
   /** The results that a line names and that still lie there. */
@@ -766,7 +844,7 @@ class Run {
     for (const task of open) {
       if (!this.tool.returns_files || !this.flags.wait || task.place.pipe) continue;
       const path = shapeOf(task);
-      this.give(task, [path]);
+      await this.give(task, [path]);
       if (!task.expected) continue;
       await checkFree(path, this.flags.overwrite === true).catch((error) => {
         this.resultOf(task).error = describe(error);
@@ -790,7 +868,7 @@ class Run {
     this.resultOf(task).error = { message, code: null, param: null, request_id: null };
   }
 
-  private async work(task: Task, earlier: { job: Job; paths: string[] } | undefined): Promise<void> {
+  private async work(task: Task, earlier: { job: Job; paths: string[] } | undefined, copy?: Copy): Promise<void> {
     const { flags, tool, fields, context, door } = this;
     const { client, io, signal } = context;
     const result = this.resultOf(task);
@@ -864,6 +942,14 @@ class Run {
         this.leave(task, "Not sent, because another file failed for a reason that holds for all.");
         return;
       }
+      if (copy) {
+        const paths = await putBack(copy.files, task.place, this.claimed);
+        this.settle(task, paths);
+        this.believe(result, copy.line);
+        await this.give(task, paths);
+        this.progress.done++;
+        return;
+      }
       if (flags.wait && !job) {
         let goals = task.expected === undefined ? [] : [task.expected];
         // Done anew, the same work gives the same files, and only the API can tell how some of them end.
@@ -897,7 +983,7 @@ class Run {
       const isKnown = !flags.overwrite && earlier?.job.id === ended.id;
       const paths = await saveJob(client, ended, task.place, signal, { claimed: this.claimed, isKnown, saved });
       this.settle(task, paths);
-      this.give(task, paths);
+      await this.give(task, paths);
       this.giveData(ended.data);
       this.countDone();
       await this.writeLine(task, ended, paths, undefined, sent).catch((error) => this.stopRecording(error));
