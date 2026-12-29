@@ -3,12 +3,14 @@
 // Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 // Usage: npm run build && node scripts/pack-check.mjs
-// Packs the CLI as npm would publish it, checks the file list, then installs the tarball into an empty
-// project and runs the `novitora` binary from it. Fails loudly on anything missing or extra.
+//        node scripts/pack-check.mjs <tarball>
+// Packs the CLI as npm would publish it, or takes the tarball of a release, checks the file list, then installs it into
+// an empty project, looks that it brings only @novitora/sdk with it, and runs the `novitora` binary. Fails loudly on
+// anything missing or extra.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const fail = (message) => {
   console.error(`pack-check: ${message}`);
@@ -17,28 +19,13 @@ const fail = (message) => {
 const run = (cmd, args, cwd) =>
   execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 
-const generatedShrinkwrap = !existsSync("npm-shrinkwrap.json");
-if (generatedShrinkwrap) {
-  run("node", ["scripts/make-shrinkwrap.mjs"]);
-}
-
 const scratch = mkdtempSync(join(tmpdir(), "novitora-cli-pack-"));
 try {
-  const [packed] = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", scratch]));
+  const given = process.argv[2] ? [resolve(process.argv[2])] : [];
+  const [packed] = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", scratch, ...given]));
   const files = packed.files.map((f) => f.path).sort();
 
-  if (!files.includes("npm-shrinkwrap.json")) {
-    fail("npm-shrinkwrap.json is missing from the packed tarball");
-  }
   const tarballPath = join(scratch, packed.filename);
-  const shrinkwrap = JSON.parse(run("tar", ["-xOzf", tarballPath, "package/npm-shrinkwrap.json"]));
-  const devEntries = Object.entries(shrinkwrap.packages ?? {}).filter(([k, v]) => k !== "" && v.dev);
-  if (devEntries.length > 0 || shrinkwrap.packages?.[""]?.devDependencies) {
-    fail(`npm-shrinkwrap.json contains dev dependencies (${devEntries.length} entries)`);
-  }
-  if (!shrinkwrap.packages?.["node_modules/@novitora/sdk"]?.version) {
-    fail("npm-shrinkwrap.json does not pin @novitora/sdk");
-  }
   const required = [
     "LICENSE",
     "NOTICE",
@@ -47,12 +34,12 @@ try {
     "dist/cli.js",
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/licenses.txt",
     "output.schema.json",
   ];
   for (const path of required) if (!files.includes(path)) fail(`${path} is missing from the package`);
   const stray = files.filter(
-    (path) =>
-      !/^(LICENSE|NOTICE|README\.md|package\.json|npm-shrinkwrap\.json|output\.schema\.json|dist\/.+)$/.test(path),
+    (path) => !/^(LICENSE|NOTICE|README\.md|package\.json|output\.schema\.json|dist\/.+)$/.test(path),
   );
   if (stray.length) fail(`files that should not ship: ${stray.join(", ")}`);
   if (files.some((path) => path.endsWith(".map"))) fail("source maps are in the package");
@@ -63,6 +50,14 @@ try {
   run("mkdir", ["-p", project]);
   writeFileSync(join(project, "package.json"), '{ "name": "pack-check", "private": true }\n');
   run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", tarballPath], project);
+
+  // Nothing of others comes along, so none of it can change under a version of ours that is out.
+  const installed = JSON.parse(readFileSync(join(project, "node_modules/.package-lock.json"), "utf8")).packages;
+  const { dependencies } = JSON.parse(readFileSync(join(project, "node_modules/novitora/package.json"), "utf8"));
+  const names = Object.keys(installed).sort().join(", ");
+  if (names !== "node_modules/@novitora/sdk, node_modules/novitora") fail(`an install brings ${names}`);
+  const sdk = installed["node_modules/@novitora/sdk"].version;
+  if (dependencies["@novitora/sdk"] !== sdk) fail(`@novitora/sdk is not named by its exact number: ${sdk} came`);
 
   const bin = join(project, "node_modules", ".bin", "novitora");
   const version = run(bin, ["--version"], project).trim();
@@ -75,5 +70,4 @@ try {
   );
 } finally {
   rmSync(scratch, { recursive: true, force: true });
-  if (generatedShrinkwrap) rmSync("npm-shrinkwrap.json", { force: true });
 }

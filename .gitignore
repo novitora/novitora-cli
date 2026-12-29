@@ -4,5 +4,4 @@ coverage/
 *.tgz
 .env
 graphify-out/
-release/
-npm-shrinkwrap.json
+/out/
