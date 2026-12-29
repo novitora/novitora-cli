@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.3.0",
+  "commit": "690e8ee49e653d6e4a511d68465dcc61d1227ace",
+  "files": {
+    "novitora-1.3.0.tgz": "sha512-y0qtsiVxHv8RlAvuT6Stor25icUlcRyUV325yP+TpYNR2yEsnfGWw67wPWn6/EZyHa6M+ovlEWH/C3uPRO5MVg=="
+  },
+  "pull_requests": {
+    "13": "novitora doctor, pipes, a JSON Schema for --json, and the Tab key"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-29T22:30:07Z",
+  "key": "novitora-2026-1"
+}
