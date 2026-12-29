@@ -23,6 +23,8 @@ import {
   sayError,
 } from "./run.js";
 import { VERSION } from "./version.js";
+import { type ListenFlags, listen } from "./webhooks/listen.js";
+import { type TriggerFlags, trigger } from "./webhooks/trigger.js";
 
 export interface RunOptions {
   /** More client options, for tests. */
@@ -32,6 +34,8 @@ export interface RunOptions {
   cwd?: string;
   /** Stops the work, as Ctrl-C does. */
   signal?: AbortSignal;
+  /** Milliseconds between two looks of `listen`, for tests. */
+  lookEvery?: number;
 }
 
 const wholeNumber = (value: string): number => {
@@ -66,6 +70,7 @@ Examples:
   $ novitora run merge-pdf cover.pdf report.pdf --out all.pdf
   $ novitora run split-pdf https://example.com/book.pdf -O every=6 --each --out chapters/
   $ novitora tools compress-pdf
+  $ novitora listen --to localhost:3000/novitora
 
 Exit codes: 0 done, 1 a file failed, 2 wrong command line, 3 key, credits or a limit, 4 not ready within --max-wait,
 130 stopped.
@@ -277,6 +282,28 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
       await contextFor().client.jobs.delete(id, { signal });
       io.stdout("deleted\n");
     });
+
+  program
+    .command("listen")
+    .description("Receive webhooks on this computer: each job that ends goes to your program as a signed event.")
+    .requiredOption("--to <address>", "where your program listens, such as localhost:3000/novitora")
+    .option("--events <types>", "only these, such as job.failed,batch.finished; repeat it for more", collect)
+    .option("--since <time>", "also what ended before now, such as 30m, 1h or 2d")
+    .action(async (flags: ListenFlags) => {
+      await listen(flags, contextFor(), run.lookEvery);
+    });
+  program
+    .command("trigger")
+    .description("Send your program a sample event, without a job and without a key.")
+    .argument("[type]", "such as job.succeeded, job.failed or batch.finished")
+    .option("--to <address>", "where your program listens; that of the last `novitora listen` when left out")
+    .option("--code <code>", "why the job failed, such as password_required")
+    .option("--late", "an event that comes a day late: its files are deleted")
+    .option("--twice", "the same event two times")
+    .option("--wrong-signature", "an event that your program has to refuse")
+    .action(async (type: string | undefined, flags: TriggerFlags) =>
+      done(await trigger(type, flags, { io, env, signal })),
+    );
 
   program
     .command("account")

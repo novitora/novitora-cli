@@ -104,6 +104,48 @@ novitora jobs list --status running
 `jobs get`, `jobs cancel` and `jobs delete`, which deletes a job's files now and not after 24 hours. `novitora account`
 shows your credits and limits.
 
+## Webhooks on your own computer
+
+A webhook needs an address on the internet, and the program that you are writing has none. `listen` brings the events to it,
+without a tunnel:
+
+```sh
+novitora listen --to localhost:3000/novitora
+```
+
+```text
+Uses the key "Laptop" (test, a key of the team, with the right "read"). It sees every test job of the team, whoever started it. It sees no live jobs.
+Secret for this computer: whsec_…   (set it as NOVITORA_WEBHOOK_SECRET)
+Waits for events and hands them to http://localhost:3000/novitora. Ctrl-C ends it.
+16:02:11  job.succeeded   job_8ZkQ2v  200 in 41 ms
+16:02:40  job.failed      job_9AbR7c  500 in 12 ms   your server says: invoice is undefined   Novitora would try again after 5 s
+```
+
+It asks the API every two seconds which jobs have ended, and hands each one to your program as the API would: the same
+event, the same headers, signed the same way. So the code that checks the signature needs no exception. The secret is made
+once for your computer and stays the same, so it can stand in the `.env` of your project. It is not the secret of a real
+webhook. Your jobs need no `webhook_url` for this.
+
+- The first line says which jobs your key sees. If your program uses another key, give `listen` that one.
+- After a break in the network it goes on where it was. `--since 1h` also hands over what ended before it began.
+- `--events job.failed` leaves the others out. A batch is one event, `batch.finished`, and its jobs have none of their own.
+- It tries once, and says when Novitora would try again.
+- An event holds links that open without a key. So `listen` calls only this computer and its own network, and it follows no
+  redirect.
+- It signs with the secret alone, not with [our public keys](https://novitora.com/docs/api/webhooks#signature).
+
+`trigger` sends a sample, without a job and without a key. It goes where the last `listen` went, or to `--to`:
+
+```sh
+novitora trigger job.succeeded
+novitora trigger job.failed --code password_required
+novitora trigger job.succeeded --late               # a day late: its files are deleted, so there is no link
+novitora trigger job.succeeded --twice              # the same event two times: count it once
+novitora trigger job.succeeded --wrong-signature    # your program has to refuse this one
+```
+
+Its exit code is 0 when your program did the right thing: took the event, or refused the wrong one.
+
 ## In a script
 
 Paths go to the standard output, one on each line, and everything else to the standard error. With `--json` you get one

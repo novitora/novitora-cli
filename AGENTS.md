@@ -14,7 +14,7 @@ patterns.
 ## Rules
 
 - **Only through the library:** every call of the API goes through `@novitora/sdk`, which also repeats, waits and saves.
-  Nothing here calls `fetch` or tries a call again.
+  Nothing here calls `fetch` or tries a call again. Only `listen` asks until the API answers: it may run for days.
 - **Never paid twice:** a job's repeat key and its `reference` are one name, made in `nameOfWork` from the tool, the
   options and each file's name and bytes, never from a folder, a size or a time. Whoever changes how it is made lets
   everybody pay again who stopped a run before the update.
@@ -41,6 +41,11 @@ patterns.
 - **No name steers a terminal or GitHub's log:** what is printed, and the name of a result, is one line without control
   characters (`oneLine`).
 - **Newer than this version:** the API says what a tool takes. Never add a list of tools, options or formats.
+- **An event of `listen` is the one that our server sends** (`src/webhooks/`): the same bytes, headers, id and time limit.
+  `test/webhook-pairs.json` holds real pairs. Its times come from the API, never from this computer's clock, and each
+  thing that ended comes once, whatever happens to the network. While nothing ends it makes under 40 calls a minute.
+- **An event goes only to this computer and its own network** (`near.ts`), also when a name leads elsewhere later: it holds
+  links that open without a key. No redirect is followed and no proxy used.
 - **The same on every system:** names are compared as macOS and Windows do (`keyOf`), and files come in one order.
 - `package-lock.json` is committed and used by `npm ci --ignore-scripts`; direct runtime dependencies are pinned to
   exact versions in `package.json`. `scripts/make-shrinkwrap.mjs` derives a production-only `npm-shrinkwrap.json`
@@ -56,7 +61,9 @@ patterns.
 
 `src/program.ts` the commands and flags · `src/plan.ts` which jobs a command line means, and every check before the
 start · `src/inputs.ts` files, folders, patterns and links · `src/run.ts` running them, what an earlier run made, exit
-codes · `src/results.ts` where a result goes and what may be replaced · `src/cli.ts` the program itself ·
+codes · `src/results.ts` where a result goes and what may be replaced · `src/webhooks/` the commands `listen` and
+`trigger`: `events.ts` what an event holds, `deliver.ts` one signed call and what came back, `near.ts` where it may go,
+`settings.ts` the secret of this computer · `src/cli.ts` the program itself ·
 `test/api.ts` a small Novitora in memory, which the tests in `test/cli.test.ts` run against · `test/live/` tests against
 a real API · `scripts/` build and release helpers · `.release/` pinned release tools.
 
