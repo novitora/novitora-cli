@@ -56,7 +56,7 @@
     "notices:check": "node scripts/check-ownership-notices.mjs --verify-vendored notices/ownership-notice.json --repo-dir . --checks notices/surface-checks.json && node scripts/check-headers.mjs --check"
   },
   "dependencies": {
-    "@novitora/sdk": "1.7.0",
+    "@novitora/sdk": "1.7.5",
     "commander": "15.1.0",
     "picomatch": "4.0.7",
     "tinyglobby": "0.2.17"
