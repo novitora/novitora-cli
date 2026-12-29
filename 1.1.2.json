@@ -1,4 +1,5 @@
 {
+  "repository": "novitora-cli",
   "package": "novitora",
   "version": "1.1.2",
   "commit": "a578f665d76ab3723ed65850a5192aefcdf2c9f9",
@@ -13,6 +14,6 @@
   "changed_workflows": [
     ".github/workflows/ci.yml"
   ],
-  "signed_at": "2026-12-29T20:03:24Z",
+  "signed_at": "2026-12-29T21:12:32Z",
   "key": "novitora-2026-1"
 }
