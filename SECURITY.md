@@ -14,5 +14,8 @@ new one comes out, the one before it gets security fixes for at least 12 months,
 
 ## Keys
 
+`novitora login` keeps your sign-in locked with a key from the keychain of your system. It protects against whoever reads
+your files, such as a backup or another user of the computer. A program that runs as you can ask the keychain too.
+
 Never paste an API key into an issue or a pull request. If one leaks, delete it on your
 [API keys page](https://novitora.com/account/api-keys) and create a new one.

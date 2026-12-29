@@ -50,13 +50,18 @@ export interface Io extends Ends {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
   stdin: () => Promise<string>;
+  /** What somebody types while a command waits. */
+  lines?: (signal: AbortSignal) => AsyncIterable<string>;
   /** The width of the terminal behind `stderr`, or undefined where a line cannot renew itself, such as in a log. */
   width?: () => number | undefined;
 }
 
 export interface Context {
   client: Novitora;
-  apiKey: string;
+  /** Mixed into the names of the work: the API key, or what stands for it when somebody signed in. */
+  workSecret: string;
+  /** What helps with an error of this key. */
+  hint: (error: unknown) => string | undefined;
   io: Io;
   env: Record<string, string | undefined>;
   cwd: string;
@@ -90,14 +95,14 @@ const optionsOf = (fields: Fields): (readonly [string, string])[] =>
 
 /**
  * Names a piece of work: the tool, its options and what the files are, never where they lie or when they changed. It is
- * the repeat key and the reference of the job, so a second run finds what the first one did. The API key is mixed in,
- * because a reference can be read in the list of jobs and an option can be a password.
+ * the repeat key and the reference of the job, so a second run finds what the first one did. The API key, or the
+ * secret of the sign-in, is mixed in, because a reference can be read in the list of jobs and an option can be a password.
  */
-const nameOfWork = async (apiKey: string, tool: string, fields: Fields, { files }: Task): Promise<string> => {
+const nameOfWork = async (secret: string, tool: string, fields: Fields, { files }: Task): Promise<string> => {
   const parts: unknown[] = [];
   for (const [field, source] of files) parts.push([field, ...(await source.identity())]);
   const work = JSON.stringify([tool, optionsOf(fields), parts]);
-  return `cli-${createHmac("sha256", apiKey).update(work).digest("hex")}`;
+  return `cli-${createHmac("sha256", secret).update(work).digest("hex")}`;
 };
 
 export const describe = (error: unknown): NonNullable<Result["error"]> => {
@@ -147,7 +152,13 @@ const hasCode = (error: unknown, codes: string[]): boolean => codes.includes((er
 
 const isRefused = (error: unknown): boolean =>
   (error instanceof APIError && [401, 403, 429].includes(error.status)) ||
-  hasCode(error, ["insufficient_credits", "spending_cap_reached", "upload_limit_reached"]);
+  hasCode(error, [
+    "insufficient_credits",
+    "spending_cap_reached",
+    "upload_limit_reached",
+    "sign_in_ended",
+    "keychain_unavailable",
+  ]);
 
 export const exitOf = (error: unknown): number =>
   isRefused(error) ? EXIT_REFUSED : error instanceof NotReadyError ? EXIT_NOT_READY : EXIT_FAILED;
@@ -161,6 +172,7 @@ const isForAll = (error: unknown): boolean =>
     "missing_option",
     "no_longer_offered",
     "temporarily_unavailable",
+    "sign_in_unreachable",
     // The disk is full, or takes nothing.
     "ENOSPC",
     "EDQUOT",
@@ -289,6 +301,7 @@ class Run {
   private isAllFixed = true;
   private isHopeless = false;
   private isOverBudget = false;
+  private hint: string | undefined;
   /** One exit code for each file that did not work out. */
   private readonly ends = new Map<number, number>();
 
@@ -318,7 +331,8 @@ class Run {
     say(this.context.io, text);
   }
 
-  private nameOf = (task: Task): Promise<string> => nameOfWork(this.context.apiKey, this.tool.name, this.fields, task);
+  private nameOf = (task: Task): Promise<string> =>
+    nameOfWork(this.context.workSecret, this.tool.name, this.fields, task);
 
   /** Keeps looking, and works on what is new or has changed as soon as it has stopped growing. */
   async watch(first: Source[]): Promise<void> {
@@ -779,6 +793,7 @@ class Run {
 
   private fail(error: unknown, about = "", told = describe(error)): void {
     sayError(this.context.io, about, told);
+    this.hint ??= this.context.hint(error);
     const code = exitOf(error);
     this.ends.set(code, (this.ends.get(code) ?? 0) + 1);
     this.progress.failed++;
@@ -1063,6 +1078,7 @@ class Run {
         `--max-credits is reached: ${count(this.budget.spent)} of ${count(this.budget.limit)} spent, and the rest is too little for what is left. The same command goes on from here, and may spend as much again.`,
       );
     if ((this.total > 1 || flags.watch) && parts.length > 1) this.tell(`${parts.join(", ")}.`);
+    if (this.hint) this.tell(this.hint);
     return [EXIT_REFUSED, EXIT_FAILED, EXIT_NOT_READY].find((one) => ends.has(one)) ?? EXIT_OK;
   }
 }

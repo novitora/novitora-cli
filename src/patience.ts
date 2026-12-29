@@ -3,6 +3,7 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { APIConnectionError, APIError } from "@novitora/sdk/node";
 import type { Progress } from "./progress.js";
+import { SignInError } from "./sign-in/errors.js";
 import { duration, moment } from "./words.js";
 
 /** After each of these pauses it asks whether the network is back, and then again after the last one. */
@@ -26,7 +27,9 @@ export const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
 
 /** Nobody answered, or something on the way or on the API's side was broken. */
 const isBreak = (error: unknown): boolean =>
-  error instanceof APIConnectionError || (error instanceof APIError && error.status >= 500 && error.status !== 503);
+  error instanceof APIConnectionError ||
+  (error instanceof SignInError && error.code === "sign_in_unreachable") ||
+  (error instanceof APIError && error.status >= 500 && error.status !== 503);
 
 export interface Patience {
   /** The longest pause that is waited out, in milliseconds. */

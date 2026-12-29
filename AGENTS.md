@@ -8,13 +8,28 @@ patterns.
 
 - `npm ci --ignore-scripts`, then `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`,
   `npm run pack:check`, `npm run notices:check`.
+- `node scripts/check-keychain.mjs` tries the real keychain of this system, after `npm run build`. CI does it on macOS
+  and Windows.
 - `npm run test:live` builds the command and runs `test/live/` against `NOVITORA_BASE_URL` with `NOVITORA_API_KEY`. A
   test key is enough on production.
 
 ## Rules
 
 - **Only through the library:** every call of the API goes through `@novitora/sdk`, which also repeats, waits and saves.
-  Nothing here calls `fetch` or tries a call again. Only `listen` asks until the API answers: it may run for days.
+  Nothing here calls `fetch` or tries a call again. Only `listen` asks until the API answers: it may run for days. And the
+  sign-in server is no part of the API (`src/sign-in/server.ts`).
+- **A sign-in is renewed once:** each renewal ends the refresh token before it, so two commands that renew at the same
+  moment would throw each other out. `store.alone` lets one in, which reads the file again before it asks. What comes
+  back is written down at once.
+- **No secret on a command line or in a readable file:** what is secret goes to other programs through pipes only, and
+  lies on the disk locked with a key from the keychain. Without a keychain it lies in a file of its owner, and `login`
+  says so.
+- **Nothing waits without an end or without a word:** a keychain is a program of its own that gets ended (3 seconds, 20
+  when nothing goes on without it), the browser has 10 minutes.
+- **A sign-in goes to the API it was made for and to the server that gave it,** whatever `NOVITORA_BASE_URL` or that
+  address says.
+- **`https://novitora.com/apps/novitora-cli.json` is the id of this command** at the sign-in server, in every copy that
+  somebody has installed. It names the return address `http://127.0.0.1/callback`, at any port.
 - **Never paid twice:** a job's repeat key and its `reference` are one name, made in `nameOfWork` from the tool, the
   options and each file's name and bytes, never from a folder, a size or a time. Whoever changes how it is made lets
   everybody pay again who stopped a run before the update.
@@ -90,7 +105,10 @@ budget of `--max-credits` · `src/record.ts` the file of `--record`, with `src/l
 growing · `src/exclude.ts` what stays out · `src/progress.ts` how far it is · `src/pipe.ts` what `-` stands for ·
 `src/doctor.ts` what can be wrong around it · `src/completion.ts` the Tab key · `src/webhooks/` the commands `listen` and
 `trigger`: `events.ts` what an event holds, `deliver.ts` one signed call and what came back, `near.ts` where it may go,
-`settings.ts` the secret of this computer · `src/cli.ts` the program itself · `test/api.ts` a small Novitora in memory, which
+`settings.ts` the secret of this computer · `src/cli.ts` the program itself ·
+`src/sign-in/` signing in: `access.ts` which key counts and its renewal, `commands.ts` the commands, `browser.ts` the page
+and its answer, `server.ts` the sign-in server, `store.ts` the profiles on the disk, `lock.ts`, `keychain.ts` ·
+`test/api.ts` a small Novitora in memory, which
 `test/cli.test.ts` and `test/folder.test.ts` (big folders) run against · `test/live/` tests against
 a real API · `scripts/` build and release helpers · `.release/` pinned release tools.
 

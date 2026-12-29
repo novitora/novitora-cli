@@ -22,6 +22,7 @@ const FORMS: Record<string, string> = {
   "jobs cancel": "job",
   "jobs delete": "deleted",
   account: "account",
+  whoami: "whoami",
   doctor: "report",
   formats: "formats",
 };

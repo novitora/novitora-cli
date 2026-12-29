@@ -8,6 +8,9 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClientOptions } from "@novitora/sdk/node";
 import { APIError, APITimeoutError, type FileObject, Novitora, NovitoraError } from "@novitora/sdk/node";
+import { UsageError } from "./inputs.js";
+import type { Access } from "./sign-in/access.js";
+import { SignInError } from "./sign-in/errors.js";
 import { VERSION } from "./version.js";
 
 /** One line of `novitora doctor`. */
@@ -183,19 +186,81 @@ const shownKey = (key: string): string | undefined => {
   return start && /^[\w-]{16,}$/.test(rest) ? `${start}…${rest.slice(-4)}` : start && `${start}…`;
 };
 
-const checkKey = async (
-  given: string | undefined,
-  makeClient: () => Novitora,
-  { first, isOurs, signal }: { first: Answer | undefined; isOurs: boolean; signal: AbortSignal },
+interface Asking {
+  first: Answer | undefined;
+  isOurs: boolean;
+  signal: AbortSignal;
+}
+const notAsked = warn("credits", "not known without a key that works");
+
+/**
+ * Whatever else answers in the place of our API gets no key. A gateway of your own answers in its own words, but not
+ * with a page for people.
+ */
+const isReached = ({ first, isOurs }: Asking): boolean =>
+  first?.isOurs === true || (!isOurs && first?.isOurs === false && first.isApi === true);
+
+const creditsOf = ({
+  test,
+  credits: { available },
+}: {
+  test: boolean;
+  credits: { available: number | null };
+}): Check =>
+  available === null
+    ? ok("credits", test ? "a test key needs none" : "nothing can run out")
+    : available > 0
+      ? ok("credits", available.toLocaleString("en"))
+      : fail("credits", "none are left", "Buy some at novitora.com/pricing, or use a test key with our sample files.");
+
+/** What `novitora login` keeps. No name of a profile and no path of this computer is shown. */
+const checkSignIn = async (
+  access: () => Promise<Access | undefined>,
+  makeClient: (apiKey: Access["apiKey"]) => Novitora,
+  asking: Asking,
 ): Promise<[key: Check, credits: Check]> => {
-  const notAsked = warn("credits", "not known without a key that works");
+  const again = "Sign in again with: novitora login";
+  let about = "the sign-in";
+  try {
+    const found = await access();
+    if (!found)
+      return [
+        fail(
+          "key",
+          `there is none: nobody is signed in, and ${KEY_ENV} is not set`,
+          `Sign in with: novitora login. A script sets ${KEY_ENV}, with a key from ${KEYS_PAGE}.`,
+        ),
+        notAsked,
+      ];
+    about = `${found.kind === "key" ? "a key" : "a sign-in"} kept in ${found.kept === "keychain" ? "the keychain" : "a file"}`;
+    if (!isReached(asking)) return [warn("key", `${about}, not tried: the API cannot be reached`), notAsked];
+    const options = { retries: false, timeout: PATIENCE_MS, signal: asking.signal } as const;
+    const account = await makeClient(found.apiKey).account.get(options);
+    return [ok("key", `${about}, which works`), creditsOf(account)];
+  } catch (error) {
+    if (error instanceof UsageError)
+      return [
+        fail("key", "the profile that is named is not there, or it is for another address of the API", again),
+        notAsked,
+      ];
+    if (error instanceof SignInError && error.code === "keychain_unavailable")
+      return [fail("key", "the keychain does not give the sign-in out", `Unlock it. Or: ${again}`), notAsked];
+    const hasEnded = error instanceof SignInError && error.code !== "sign_in_unreachable";
+    if (hasEnded || (error instanceof APIError && error.status === 401))
+      return [fail("key", `${about} has ended`, again), notAsked];
+    if (error instanceof APIError && error.status < 500)
+      return [fail("key", `${about} is refused for now (${error.status})`, `Look at it at ${KEYS_PAGE}.`), notAsked];
+    return [warn("key", `${about}, not tried: its question got no answer. Try again`), notAsked];
+  }
+};
+
+const checkKey = async (
+  key: string,
+  makeClient: () => Novitora,
+  asking: Asking,
+): Promise<[key: Check, credits: Check]> => {
+  const { isOurs, signal } = asking;
   const isNew = `Make a new one at ${KEYS_PAGE}, and set it as ${KEY_ENV}.`;
-  const key = given?.trim();
-  if (!key)
-    return [
-      fail("key", `there is none: ${KEY_ENV} is not set`, `Make one at ${KEYS_PAGE}, and set it as ${KEY_ENV}.`),
-      notAsked,
-    ];
   const shown = shownKey(key);
   const about = `${shown ? `${shown} from` : "the one in"} ${KEY_ENV}`;
   if (/^["'“‘]|["'”’]$/.test(key))
@@ -217,25 +282,10 @@ const checkKey = async (
           notAsked,
         ];
   }
-  // Whatever else answers in the place of our API gets no key. A gateway of your own answers in its own words, but not
-  // with a page for people.
-  const isReached = first?.isOurs === true || (!isOurs && first?.isOurs === false && first.isApi === true);
-  if (!isReached) return [warn("key", `${about}, not tried: the API cannot be reached`), notAsked];
+  if (!isReached(asking)) return [warn("key", `${about}, not tried: the API cannot be reached`), notAsked];
   try {
-    const { test, credits } = await client.account.get({ retries: false, timeout: PATIENCE_MS, signal });
-    const { available } = credits;
-    return [
-      ok("key", `${about}, a ${test ? "test" : "live"} key that works`),
-      available === null
-        ? ok("credits", test ? "a test key needs none" : "nothing can run out")
-        : available > 0
-          ? ok("credits", available.toLocaleString("en"))
-          : fail(
-              "credits",
-              "none are left",
-              "Buy some at novitora.com/pricing, or use a test key with our sample files.",
-            ),
-    ];
+    const account = await client.account.get({ retries: false, timeout: PATIENCE_MS, signal });
+    return [ok("key", `${about}, a ${account.test ? "test" : "live"} key that works`), creditsOf(account)];
   } catch (error) {
     if (!(error instanceof APIError) || error.status >= 500)
       return [warn("key", `${about}, not tried: its question got no answer. Try again`), notAsked];
@@ -356,12 +406,14 @@ export interface DoctorContext {
   env: Record<string, string | undefined>;
   cwd: string;
   signal: AbortSignal;
+  /** What `novitora login` keeps. Asked only when the variable is not set. */
+  access: () => Promise<Access | undefined>;
   /** More client options, for tests. */
   client?: ClientOptions;
 }
 
-/** Looks at everything at the same time, and waits for nothing longer than ten seconds. */
-export const examine = async ({ env, cwd, signal, client: more }: DoctorContext): Promise<Report> => {
+/** Looks at everything at the same time, and waits for nothing longer than ten seconds, but for a locked keychain. */
+export const examine = async ({ env, cwd, signal, access, client: more }: DoctorContext): Promise<Report> => {
   const options = { userAgent: `novitora-cli/${VERSION}`, ...more };
   const asker = new Novitora({ apiKey: null, baseURL: OURS, ...options });
   let base: string | undefined;
@@ -379,9 +431,13 @@ export const examine = async ({ env, cwd, signal, client: more }: DoctorContext)
     ...(isOurs ? OTHERS.map(({ host }) => ask(asker, `https://${host}/doctor`, signal)) : []),
   ]);
   const first = answers[0];
-  const makeClient = () => new Novitora({ apiKey: env[KEY_ENV] ?? "", baseURL: base ?? OURS, ...options });
+  const clientOf = (apiKey: Access["apiKey"]) => new Novitora({ apiKey, baseURL: base ?? OURS, ...options });
+  const asking = { first, isOurs, signal };
+  const given = env[KEY_ENV]?.trim();
   const [key, credits]: [Check, Check] = base
-    ? await checkKey(env[KEY_ENV], makeClient, { first, isOurs, signal })
+    ? await (given
+        ? checkKey(given, () => clientOf(env[KEY_ENV] ?? ""), asking)
+        : checkSignIn(access, clientOf, asking))
     : [
         warn("key", "not tried, because there is no address to ask"),
         warn("credits", "not known without a key that works"),

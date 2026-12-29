@@ -61,13 +61,14 @@ const stateOf = async (
   path: string,
   mark: Mark | undefined,
   signal: AbortSignal,
+  look: number,
 ): Promise<"alive" | "dead" | "gone"> => {
   if (mark && runsHere(mark) === false) return "dead";
-  for (let waited = 0; waited < DEAD_AFTER_MS; waited += 500) {
+  for (let waited = 0; waited < DEAD_AFTER_MS; waited += look) {
     const now = await markOf(path);
     if (!now) return "gone";
     if (now.text !== mark?.text) return "alive";
-    await sleep(500, undefined, { signal });
+    await sleep(look, undefined, { signal });
   }
   return "dead";
 };
@@ -76,6 +77,8 @@ const stateOf = async (
 export const lock = async (
   path: string,
   signal: AbortSignal,
+  /** Milliseconds between two looks at the lock of somebody else. */
+  look = 500,
 ): Promise<{ isOwn: () => Promise<boolean>; release: () => Promise<void> } | undefined> => {
   const own: Owner = { id: randomUUID(), pid: process.pid, host: hostname() };
   const isOwn = async () => (await ownerOf(path))?.id === own.id;
@@ -107,12 +110,12 @@ export const lock = async (
     }
     // Somebody else is at it. A program of this machine that still runs keeps it, however slow it is.
     const other = await markOf(claim);
-    if (other && !runsHere(other) && (await stateOf(claim, other, signal)) === "dead")
+    if (other && !runsHere(other) && (await stateOf(claim, other, signal, look)) === "dead")
       await clear(claim, other, depth + 1);
   };
   for (let tried = 0; !(await make(path)); tried++) {
     const mark = await markOf(path);
-    const state = await stateOf(path, mark, signal);
+    const state = await stateOf(path, mark, signal, look);
     if (state === "alive" || tried > 2) return undefined;
     if (state === "dead") await clear(path, mark);
   }

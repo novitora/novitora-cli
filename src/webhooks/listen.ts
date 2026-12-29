@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { APIError, type components, NotFoundError, NovitoraError, type RequestOptions } from "@novitora/sdk/node";
 import { oneLine, quotable, UsageError } from "../inputs.js";
 import { type Context, describe, say, sayError } from "../run.js";
+import { SignInError } from "../sign-in/errors.js";
 import { deliver, lineOf } from "./deliver.js";
 import { EVENTS, eventOf } from "./events.js";
 import { nearAddress } from "./near.js";
@@ -127,7 +128,8 @@ export const listen = async (flags: ListenFlags, context: Context, everyMs = EVE
         return answer;
       } catch (error) {
         const isNo = error instanceof APIError && error.status < 500 && ![408, 425, 429].includes(error.status);
-        if (signal.aborted || isNo || !(error instanceof NovitoraError)) throw error;
+        const isSignedOut = error instanceof SignInError && error.code !== "sign_in_unreachable";
+        if (signal.aborted || isNo || isSignedOut || !(error instanceof NovitoraError)) throw error;
         if (!isAway) sayError(io, "the API does not answer, so this tries again until it does. ", describe(error));
         isAway = true;
         const asked = error instanceof APIError ? (error.retryAfter ?? 0) * 1000 : 0;

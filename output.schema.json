@@ -13,6 +13,7 @@
     { "$ref": "#/$defs/job" },
     { "$ref": "#/$defs/deleted" },
     { "$ref": "#/$defs/account" },
+    { "$ref": "#/$defs/whoami" },
     { "$ref": "#/$defs/failure" }
   ],
   "$defs": {
@@ -182,6 +183,50 @@
       "type": "object",
       "required": ["id", "credits"],
       "properties": { "id": { "type": "string" }, "credits": { "type": "object" } }
+    },
+    "whoami": {
+      "description": "`whoami`: which key counts, and whose it is.",
+      "type": "object",
+      "required": ["from", "profile", "kept", "team", "caller", "credits"],
+      "properties": {
+        "from": {
+          "description": "The variable, or a profile that `novitora login` made.",
+          "enum": ["NOVITORA_API_KEY", "profile"]
+        },
+        "profile": { "description": "The name of the profile. Null for the variable.", "type": ["string", "null"] },
+        "kept": {
+          "description": "Where the secret is kept. Null for the variable.",
+          "enum": ["keychain", "file", null]
+        },
+        "team": {
+          "type": "object",
+          "required": ["id", "name", "test"],
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "test": {
+              "description": "True for a test key: only our sample files, and nothing is paid.",
+              "type": "boolean"
+            }
+          }
+        },
+        "caller": {
+          "description": "The key or the sign-in, from `GET /v1/account`.",
+          "type": "object",
+          "required": ["type", "name", "scopes", "caps"],
+          "properties": {
+            "type": { "type": "string" },
+            "name": { "type": "string" },
+            "scopes": { "type": "array", "items": { "type": "string" } },
+            "caps": {
+              "description": "What it may spend, and what is spent.",
+              "type": "array",
+              "items": { "type": "object" }
+            }
+          }
+        },
+        "credits": { "type": "object" }
+      }
     }
   }
 }
