@@ -24,7 +24,7 @@
     "result": {
       "description": "One job.",
       "type": "object",
-      "required": ["inputs", "job_id", "status", "outputs", "data", "credits", "warnings", "error"],
+      "required": ["inputs", "job_id", "status", "outputs", "data", "credits", "warnings", "from_record", "error"],
       "properties": {
         "inputs": {
           "description": "The files of the job: whole paths, links without what follows their `?`, ids, or `-` for the pipe. From `jobs wait` only their names.",
@@ -53,6 +53,10 @@
           "description": "What the API says about a result that is not quite as asked for.",
           "type": "array",
           "items": { "$ref": "#/$defs/warning" }
+        },
+        "from_record": {
+          "description": "True when the file of `--record` says that it is done, so nothing was sent. `outputs` then names only the results that are still there.",
+          "type": "boolean"
         },
         "error": {
           "description": "Why there is no result, or null.",

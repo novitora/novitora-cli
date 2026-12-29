@@ -98,6 +98,48 @@ is known for as long as its files are kept (24 hours), and a result that is stil
 - What stands behind a link can change. While its result is here nothing is sent for it. With `--overwrite`, or when the
   result is gone, the link is read anew, and that costs again.
 
+## A folder of thousands of files
+
+```sh
+novitora convert archive --to pdf --out pdf --dry-run          # what it would cost, and where each result would go
+novitora convert archive --to pdf --out pdf --record run.jsonl --max-credits 6000
+```
+
+Before the first upload it says what is to come, and then how far it is. It asks nothing, so it runs in a script too:
+
+```text
+novitora: 4,812 files, 9.3 GB. At least 9,624 credits. You have 20,000. This key may spend 12,000 more this month.
+1,203 done   3 failed   8 running   about 25 minutes left
+```
+
+- **The price** is the least it can cost, because a long job costs more than a short one. It counts only what starts a
+  new job. `--dry-run` stops after this line and sends no file.
+- **`--max-credits 6000`** is the most that this run may spend. When the rest is too little for the next file, it lets
+  the files that are under way end, saves them, and stops with exit code 3. The same command goes on from there, and may
+  spend as much again.
+- **`--record run.jsonl`** writes a line for each file as soon as it is done: the file and its checksum, the tool, the
+  result, the job, the credits, or why it failed. The same command reads it first and leaves alone what is done, also
+  when you have moved the results away, use another key, or come back after months. What failed is tried again. The file
+  holds no key, no link that you gave and no option, but it does hold the names of your files, and what a tool such as
+  `file-info` found in them. One run at a time can use it.
+- **`--exclude "drafts/**"`** keeps files out; repeat it for more. A name without a `/`, such as `drafts` or `"*.tmp"`,
+  counts in every folder. Capital letters make no difference to it. They do to a pattern: `"*.docx"` does not find
+  `SCAN.DOCX`, and the command tells you so.
+- **What passes by itself is waited out:** a limit that is over at a certain time, and a network that is away for some
+  minutes. It says until when. `--max-wait` sets an end to that too. A wrong key or an empty account stops it at once,
+  and so do a limit and a network that is away when there is only one file.
+
+### A folder that fills up
+
+```sh
+novitora convert inbox --to pdf --out done --watch
+```
+
+`--watch` converts what is in the folder, and then what comes, until you press Ctrl-C. It takes a file ten seconds after
+it has stopped growing, and again after it has changed: then `--overwrite` lets the new result replace the old one. An
+empty file waits until something is in it. The results need a folder of their own. When the network is away, even for a
+night, it goes on as soon as it is back. Add `--record`, so that the next start knows what is done.
+
 ## Long jobs
 
 ```sh
@@ -167,6 +209,7 @@ list instead, with an entry for each job:
     "data": null,
     "credits": 2,
     "warnings": [],
+    "from_record": false,
     "error": null
   }
 ]
@@ -176,6 +219,9 @@ When a job failed, `error` has a `code` and a `message`. `data` holds what a too
 command answers in JSON too. The form of every answer is written down as a JSON Schema, in the file
 [`output.schema.json`](output.schema.json) of the package. We try to only add to it, and
 [this page](https://novitora.com/docs/api/stability) says how early you hear of anything else.
+
+`from_record` is true when the file of `--record` says that it is done, so nothing was sent; `outputs` then names only
+the results that are still there.
 
 | Exit code | Meaning                                                                |
 | --------- | ---------------------------------------------------------------------- |
@@ -242,8 +288,13 @@ With the bash of macOS use `eval "$(novitora completion bash)"`. The names come 
 | `--again`                          | Do the same work once more                                          |
 | `--json`                           | Print one JSON list                                                 |
 | `--no-wait`                        | Only start the jobs, and print their ids                            |
-| `--max-wait <seconds>`             | Stop waiting for a job after this long                              |
+| `--max-wait <seconds>`             | Stop waiting for a job, or for a limit to pass, after this long     |
 | `-c, --concurrency <number>`       | Files at the same time (8)                                          |
+| `--exclude <pattern>`              | Leave these files out; repeat it for more                           |
+| `--dry-run`                        | Show the least cost and the names of the results; start nothing     |
+| `--max-credits <number>`           | Stop before this run spends more                                    |
+| `--record <file>`                  | Write down what is done, and leave it alone next time               |
+| `--watch`                          | Keep looking at the folder, and convert what is new                 |
 
 ## Related
 

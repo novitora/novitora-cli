@@ -29,6 +29,7 @@ import {
   sayError,
 } from "./run.js";
 import { VERSION } from "./version.js";
+import type { Pace } from "./watch.js";
 import { type ListenFlags, listen } from "./webhooks/listen.js";
 import { type TriggerFlags, trigger } from "./webhooks/trigger.js";
 
@@ -40,6 +41,8 @@ export interface RunOptions {
   cwd?: string;
   /** Stops the work, as Ctrl-C does. */
   signal?: AbortSignal;
+  /** Another pace for `--watch`, for tests. In milliseconds. */
+  pace?: Pace;
   /** Milliseconds between two looks of `listen`, for tests. */
   lookEvery?: number;
 }
@@ -65,6 +68,7 @@ const processIo: Io = {
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),
   stdin: readStdin,
+  width: () => (process.stderr.isTTY && process.env.TERM !== "dumb" ? process.stderr.columns || 80 : undefined),
   stdinBytes: () => process.stdin,
   stdoutBytes: (bytes) =>
     new Promise((resolve, reject) => {
@@ -86,6 +90,7 @@ Examples:
   $ novitora convert report.docx --to pdf
   $ novitora convert "docs/*.docx" --to pdf --out build/pdf
   $ novitora run compress-image photos --out small
+  $ novitora convert scans --to pdf --out done --max-credits 6000 --record run.jsonl
   $ novitora run merge-pdf cover.pdf report.pdf --out all.pdf
   $ novitora run split-pdf https://example.com/book.pdf -O every=6 --each --out chapters/
   $ novitora tools compress-pdf
@@ -147,7 +152,7 @@ const buildProgram = (
         userAgent: [env.NOVITORA_USER_AGENT, `novitora-cli/${VERSION}`].filter(Boolean).join(" "),
         ...run.client,
       });
-      return { client, apiKey: apiKey ?? "", io, env, cwd, signal, pipe };
+      return { client, apiKey: apiKey ?? "", io, env, cwd, signal, pipe, ...(run.pace ? { pace: run.pace } : {}) };
     } catch (error) {
       // A key or an address that cannot be right. The library calls the address by its own name.
       throw new UsageError((error as Error).message.replace(/^baseURL\b/, "NOVITORA_BASE_URL"));
@@ -171,9 +176,14 @@ const buildProgram = (
       .option("--together", "one job with all the files, such as several pictures in one PDF")
       .option("--overwrite", "replace files that exist")
       .option("--again", "do the same work once more; it costs again")
+      .option("--exclude <pattern>", 'leave these files out, such as "drafts/**"; repeat it for more', collect)
+      .option("--dry-run", "only say what it would cost and how the results would be called")
+      .option("--max-credits <number>", "the most that this run may spend", wholeNumber)
+      .option("--record <file>", "write a line for each finished file, and leave alone what is done by that file")
+      .option("--watch", "keep looking at the folder, and work on what is new")
       .option("--json", "print one JSON list instead of paths")
       .option("--no-wait", "only start the jobs and print their ids")
-      .option("--max-wait <seconds>", "stop waiting for a job after this long; the job goes on", seconds)
+      .option("--max-wait <seconds>", "stop waiting for a job, or for a limit to pass, after this long", seconds)
       .option("-c, --concurrency <number>", "files at the same time", wholeNumber, 8);
 
   withRunOptions(program.command("run"))

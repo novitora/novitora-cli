@@ -227,26 +227,31 @@ export const pipeJob = async (
 
 /**
  * Saves what a job made, and gives the paths. `claimed` has what this run wrote already, as `keyOf`. An earlier run can
- * have been stopped between two files of a job: of a job that `isKnown` from there, the ones that are here stay.
+ * have been stopped between two files of a job: of a job that `isKnown` from there, the ones that are here stay. So do
+ * those that are `saved` when the same job is fetched again after a break.
  */
 export const saveJob = async (
   client: Novitora,
   ended: Job,
   place: Place,
   signal: AbortSignal,
-  { claimed = new Set<string>(), isKnown = false } = {},
+  { claimed = new Set<string>(), isKnown = false, saved = new Map<string, boolean>() } = {},
 ): Promise<string[]> => {
   const keep = async (download: Download): Promise<string> => {
     const path = pathFor(place, download.name);
     try {
-      if (claimed.has(keyOf(path))) throw new NovitoraError(`Another result of this run is saved as ${path}.`);
+      if (claimed.has(keyOf(path)) && !saved.has(keyOf(path)))
+        throw new NovitoraError(`Another result of this run is saved as ${path}.`);
       claimed.add(keyOf(path));
+      saved.set(keyOf(path), false);
       await checkFree(path, place.overwrite);
     } catch (error) {
       await download.stream.cancel();
       throw error;
     }
-    return save(download, path);
+    await save(download, path);
+    saved.set(keyOf(path), true);
+    return path;
   };
   const job = await withResult(client, ended, signal);
   if (isMisnamed(job, place))
@@ -255,7 +260,8 @@ export const saveJob = async (
   const paths: string[] = [];
   for (const file of await outputsOf(client, job, signal)) {
     const path = pathFor(place, file.name);
-    if (isKnown && !claimed.has(keyOf(path)) && (await isThere(path, file.size))) {
+    const isDone = saved.get(keyOf(path)) ?? (isKnown && !claimed.has(keyOf(path)));
+    if (isDone && (await isThere(path, file.size))) {
       claimed.add(keyOf(path));
       paths.push(path);
     } else paths.push(await keep(await client.download(file, { signal })));

@@ -3,6 +3,7 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { basename, dirname, extname, join } from "node:path";
 import { APIError, type components, NotFoundError, type Novitora } from "@novitora/sdk/node";
+import { Exclusion } from "./exclude.js";
 import { expandInputs, keyOf, pipedIn, quotable, type Source, sourceOf, UsageError } from "./inputs.js";
 import type { PipedFile } from "./pipe.js";
 import { bodyOf, freeEnd, type Name, outOf, type Place, pathFor, stemOf } from "./results.js";
@@ -27,6 +28,11 @@ export interface RunFlags {
   wait: boolean;
   maxWait?: number;
   concurrency: number;
+  exclude?: string[];
+  dryRun?: boolean;
+  maxCredits?: number;
+  record?: string;
+  watch?: boolean;
 }
 
 /** One job to run. */
@@ -37,6 +43,8 @@ export interface Task {
   expected: string | undefined;
   /** False when the next run starts a new job: a link or a web page can have changed, and `--again` asks for one. */
   isFixed: boolean;
+  /** It is made of a link or a web page, or nobody can tell. */
+  hasLink: boolean;
 }
 
 /** `a=1` as a pair. Only the first `=` parts them, so a value may hold more. */
@@ -143,19 +151,32 @@ const checkFields = (tool: Tool, fields: Fields, files: ReadonlySet<string>): vo
 
 /** What a command stands for. */
 export interface Plan {
-  sources: Source[];
-  /** How many files were found beside these that only an earlier run can have made. */
-  left: number;
-  /** The jobs for these files, or for some of them. Those that have their results already need no names: `kept`. */
+  out: { file?: string; folder?: string; pipe?: boolean };
+  /**
+   * Looks for the files. `left`: how many were found beside them that only an earlier run can have made. With `--watch`
+   * it looks again and again, and finding none is no mistake.
+   */
+  look: () => Promise<{ sources: Source[]; left: number }>;
+  /**
+   * The jobs for these files, or for some of them. Those that have their results already need no names: `kept`. A path
+   * that ends in `.*` there is one whose ending nobody knows yet.
+   */
   tasksOf: (sources: Source[], kept?: Map<Source | undefined, string[]>) => Task[];
   /** Refuses what does not fit: too many files or too few, and results that have no place of their own. */
   check: (sources: Source[]) => void;
   /** The same before a pipe is read, which can take long, and so before anybody knows what an earlier run has made. */
-  checkFirst: (looksBack: boolean) => void;
+  checkFirst: (sources: Source[], looksBack: boolean) => void;
 }
 
 /** A path without its ending. */
 const bare = (path: string): string => join(dirname(path), stemOf(path));
+
+/** Where a result goes, as far as that is known before: `*` stands for what only the API can tell. */
+export const shapeOf = ({ expected, files, place }: Task): string => {
+  const path = place.each ? files[0]?.[1].path : undefined;
+  const body = place.name ? bodyOf(place.name, "*") : path ? `${stemOf(path)}*` : "*";
+  return expected ?? place.file ?? join(place.folder, `${body}.*`);
+};
 
 /** Everything that can be known and refused before a byte is sent: which jobs, from what, and where they go. */
 export const planTasks = async (
@@ -165,6 +186,7 @@ export const planTasks = async (
   flags: RunFlags,
   { client, cwd, signal, pipe }: { client: Novitora; cwd: string; signal: AbortSignal; pipe: PipedFile },
   warn: (text: string) => void,
+  skip: ReadonlySet<string> = new Set(),
 ): Promise<Plan> => {
   // The main field stands first. `convert` has one for a single file, and one for several in one job.
   const first = flags.together ? tool.file_fields.find((one) => one.max_files > 1) : tool.file_fields[0];
@@ -184,6 +206,7 @@ export const planTasks = async (
   const isTogether = main !== undefined && main.max_files > 1;
 
   const beside: [string, Source][] = [];
+  const exclusion = new Exclusion(flags.exclude ?? [], cwd);
   for (const text of flags.file ?? []) {
     const [field, value] = pairOf(text, "--file", "subtitles=film.srt");
     if ([main?.name, "file", "files"].includes(field))
@@ -196,6 +219,8 @@ export const planTasks = async (
       throw new UsageError("Only the file of the tool itself can come through the pipe, not one of --file.");
     const source = await sourceOf(value, cwd);
     if (!source) throw new UsageError(`No file at ${quotable(value)}.`);
+    if (source.path && exclusion.holds(source.path))
+      throw new UsageError(`--exclude leaves out ${quotable(value)}, but --file ${field} needs it.`);
     beside.push([field, source]);
   }
   // The name of what comes through the pipe says what it is, so a tool without this option needs none.
@@ -220,29 +245,33 @@ export const planTasks = async (
 
   const isConvert = tool.name === "convert" && !isTogether;
   /** The endings that fit. The API is asked about unknown ones: it has second names for formats, such as `jpeg`. */
+  const formats = new Set<string>(isConvert ? [] : main?.accepts);
+  const fitting = new Set<string>();
+  const asked = new Set<string>();
   const fits = async (endings: string[]): Promise<Set<string>> => {
-    const formats = new Set<string>(isConvert ? [] : main?.accepts);
-    if (isConvert)
+    if (isConvert && formats.size === 0)
       for await (const one of client.formats.list({ to: String(fields.to) }, { signal })) formats.add(one.name);
-    const fitting = new Set<string>();
-    for (const ending of endings) {
+    for (const ending of endings.filter((one) => !asked.has(one))) {
       const names = formats.has(ending) || ending === "" ? [ending] : [];
       if (names.length === 0)
         for await (const one of client.formats.list({ from_format: ending }, { signal })) names.push(one.name);
       if (ending === "" ? fields.from_format !== undefined : names.some((one) => formats.has(one))) fitting.add(ending);
+      asked.add(ending);
     }
     return fitting;
   };
-  const found = main
-    ? await expandInputs(texts, cwd, {
-        out,
-        needsOut,
-        fits,
-        wanted: isConvert ? `that can become ${fields.to}` : `that ${tool.name} takes`,
-        warn,
-        piped: () => pipedIn(pipe, format),
-      })
-    : [];
+  const find = (): Promise<Source[]> =>
+    expandInputs(texts, cwd, {
+      out,
+      needsOut,
+      fits,
+      wanted: isConvert ? `that can become ${fields.to}` : `that ${tool.name} takes`,
+      warn,
+      piped: () => pipedIn(pipe, format),
+      exclude: flags.exclude ?? [],
+      skip,
+      mayBeEmpty: flags.watch === true,
+    });
 
   const folderOf = ({ path, below }: Source): string =>
     out.folder ? join(out.folder, isTogether ? "" : below) : path === undefined ? cwd : dirname(path);
@@ -252,18 +281,22 @@ export const planTasks = async (
   // A pattern can find what an earlier run made too. `a-compress-image.jpg` beside `a.jpg` is known by its name, which
   // only we give, so also when `a.jpg` has changed since. Where this run would not call a result so, because it goes
   // elsewhere or ends in another way, that is a file like any other.
-  const made = new Set<string>();
-  for (const one of tool.returns_files && !out.file && !out.pipe ? found : []) {
-    if (!one.path || keyOf(dirname(one.path)) !== keyOf(folderOf(one))) continue;
-    for (const keepsEnding of [true, false]) {
-      const name = { input: basename(one.path), keepsEnding, more: `-${tool.name}` };
-      made.add(keyOf(join(folderOf(one), bodyOf(name, "*"))));
+  const look = async (): Promise<{ sources: Source[]; left: number }> => {
+    const found = main ? await find() : [];
+    const made = new Set<string>();
+    for (const one of tool.returns_files && !out.file && !out.pipe ? found : []) {
+      if (!one.path || keyOf(dirname(one.path)) !== keyOf(folderOf(one))) continue;
+      for (const keepsEnding of [true, false]) {
+        const name = { input: basename(one.path), keepsEnding, more: `-${tool.name}` };
+        made.add(keyOf(join(folderOf(one), bodyOf(name, "*"))));
+      }
     }
-  }
-  const isMade = ({ path = "" }: Source): boolean =>
-    [bare(path), bare(path).replace(/-\d+$/, "")].some((one) => made.has(keyOf(one))) &&
-    (!endings || endings.some((one) => keyOf(one) === keyOf(extname(path))));
-  const sources = found.filter((one) => !isMade(one));
+    const isMade = ({ path = "" }: Source): boolean =>
+      [bare(path), bare(path).replace(/-\d+$/, "")].some((one) => made.has(keyOf(one))) &&
+      (!endings || endings.some((one) => keyOf(one) === keyOf(extname(path))));
+    const sources = found.filter((one) => !isMade(one));
+    return { sources, left: found.length - sources.length };
+  };
 
   /** The jobs for these files. No two results get one name, and none gets that of a file which this run reads. */
   const tasksOf = (sources: Source[], kept = new Map<Source | undefined, string[]>()): Task[] => {
@@ -278,7 +311,7 @@ export const planTasks = async (
           (whose === undefined || whose !== by) && (other === "*" || ending === "*" || other === keyOf(ending)),
       );
     for (const { path } of [...sources, ...beside.map(([, one]) => one)]) if (path) take(bare(path), extname(path));
-    for (const path of [...kept.values()].flat()) take(bare(path), extname(path));
+    for (const path of [...kept.values()].flat()) take(bare(path), extname(path) === ".*" ? "*" : extname(path));
 
     // Only the API knows the name for a link or an id, for one result of several files, and when `file_name` gives one.
     const isOurs = !isTogether && !fields.file_name;
@@ -325,12 +358,14 @@ export const planTasks = async (
         overwrite: flags.overwrite === true,
         ...(out.pipe ? { pipe: true } : {}),
       };
+      const hasLink = own.length > 0 ? !own.every((one) => one.fixed) : !isText;
       const isKnown = savesFiles && !out.pipe && (out.file || (name && fields.to));
       return {
         files: [...files.map((one): [string, Source] => [main?.name as string, one]), ...beside],
         place,
         expected: isKnown ? pathFor(place, `x.${fields.to}`) : undefined,
-        isFixed: !flags.again && (own.length > 0 ? own.every((one) => one.fixed) : isText),
+        isFixed: !flags.again && !hasLink,
+        hasLink,
       };
     };
     return !main || isTogether ? [taskOf(sources)] : sources.map((one) => taskOf([one]));
@@ -370,7 +405,7 @@ export const planTasks = async (
       seen.set(key, one);
     }
   };
-  const checkFirst = (looksBack: boolean): void => {
+  const checkFirst = (sources: Source[], looksBack: boolean): void => {
     const places = new Set(sources.map((one) => keyOf(out.file ?? folderOf(one))));
     const isCertain = ({ path }: Source) =>
       !path ||
@@ -378,5 +413,5 @@ export const planTasks = async (
       endings?.every((one) => keyOf(one) !== keyOf(extname(path)));
     check(sources, looksBack ? sources.filter(isCertain) : sources);
   };
-  return { sources, left: found.length - sources.length, tasksOf, check, checkFirst };
+  return { out, look, tasksOf, check, checkFirst };
 };

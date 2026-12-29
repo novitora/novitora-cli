@@ -33,6 +33,8 @@ interface Around {
   /** Stands for the reader of the pipe. */
   onBytes?: (count: number) => void | Promise<void>;
 }
+/** What a run of several files says first. `test/folder.test.ts` looks at it. */
+const COST = /^novitora: [\d,]+ (files?|jobs?).* At least .*\n/m;
 /** Runs a command line in the test's folder. Paths come back without that folder. */
 const cli = async (
   line: string | string[],
@@ -68,7 +70,7 @@ const cli = async (
   holdToSchema(args, out);
   // In JSON a backslash of Windows is written twice.
   const plain = (text: string) => text.replace(/\\\\?/g, "/").replaceAll(`${dir.replaceAll(sep, "/")}/`, "");
-  return { exit, out: plain(out), err: plain(err) };
+  return { exit, out: plain(out), err: plain(err).replace(COST, "") };
 };
 /** Makes files whose content is their own name, unless it is given. */
 const put = async (names: string[], content?: string) => {
@@ -1057,7 +1059,8 @@ describe("when something fails", () => {
     for (const [answer, code, starts] of answers) {
       api.starts.length = 0;
       api.onStart = () => answer;
-      const { exit, err } = await cli("convert in --to pdf --out out --concurrency 1");
+      // A limit that passes is waited out, but not for longer than this.
+      const { exit, err } = await cli("convert in --to pdf --out out --concurrency 1 --max-wait 60");
       expect({ answer, exit, starts: api.starts.length }).toEqual({ answer, exit: code, starts });
       expect(err).toContain(`about ${answer.code} (request req_1)`);
       if (starts === 1) expect(err).toContain("0 of 3 files done, 1 failed, 2 not sent");
@@ -1252,6 +1255,24 @@ describe("pipes", () => {
     expect(exit).toBe(EXIT_STOPPED);
   });
 
+  it("writes down what came through it by its bytes, and keeps to the limit", async () => {
+    const line = "convert - --from docx --to pdf --out out/ --overwrite --record run.jsonl";
+    expect((await cli(line, { piped: ["a"] })).out).toBe("out/stdin.pdf\n");
+    const again = await cli(line, { piped: ["a"] });
+    expect(again).toMatchObject({ exit: EXIT_OK, err: expect.stringContaining("1 file is done already") });
+    expect(api.starts).toHaveLength(1);
+    expect((await cli(line, { piped: ["b"] })).exit).toBe(EXIT_OK);
+    expect(api.starts).toHaveLength(2);
+    expect(await read("run.jsonl")).toContain('"path":"-","name":"stdin.docx","sha256":"');
+    // What is done already is not paid for the pipe either.
+    const show = "convert - --from docx --to pdf --out -";
+    const least = await cli(`${show} --dry-run`, { piped: ["b"] });
+    expect(least).toMatchObject({ exit: EXIT_OK, out: "", err: expect.stringContaining("Nothing would be started") });
+    expect((await cli(`${show} --max-credits 1`, { piped: ["c"] })).out).toContain("stdin.pdf");
+    expect((await cli(`${show} --max-credits 9`, { piped: ["c"] })).out).toContain("stdin.pdf");
+    expect(api.paid).toBe(3);
+  });
+
   it("sends nothing when the place of the result is taken", async () => {
     const line = "convert - --from docx --to pdf";
     expect((await cli(line, { piped: ["a"] })).out).toBe("stdin.pdf\n");
@@ -1280,6 +1301,9 @@ describe("pipes", () => {
       ["convert a.docx --to pdf --out - --json", "standard output"],
       ["convert a.docx --to pdf --out - --no-wait", "--no-wait"],
       ["convert a.docx --to pdf --out - --each", "--each"],
+      ["convert a.docx --to pdf --out - --record run.jsonl", "--record does not go with --out -"],
+      ["convert - --from docx --to pdf --out x/ --watch", "looks at folders"],
+      ["convert . --to pdf --out - --watch", "needs a folder"],
       ["jobs wait job_1 --out - --json", "standard output"],
     ];
     for (const [line, says, around = { piped: ["x"] }] of wrong) {

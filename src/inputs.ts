@@ -7,7 +7,9 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { type FileInput, fromPath } from "@novitora/sdk/node";
 import { glob, isDynamicPattern } from "tinyglobby";
+import { Exclusion, withPlainParentheses } from "./exclude.js";
 import type { PipedFile } from "./pipe.js";
+import { plural } from "./words.js";
 
 /** The command line itself is wrong: exit code 2, and nothing was sent. */
 export class UsageError extends Error {}
@@ -65,7 +67,7 @@ const sha256 = async (path: string): Promise<string> => {
 };
 
 const local = (path: string, below = ""): Source => {
-  let known: Promise<string[]> | undefined;
+  let known: { of: string; what: Promise<string[]> } | undefined;
   return {
     shown: path,
     value: fromPath(path),
@@ -73,9 +75,12 @@ const local = (path: string, below = ""): Source => {
     name: basename(path),
     below,
     fixed: true,
-    identity: () => {
-      known ??= sha256(path).then((sum) => [basename(path), sum]);
-      return known;
+    identity: async () => {
+      // In a run of hours a file can change between the first look at it and its turn.
+      const info = await infoOf(path);
+      const of = `${info?.size} ${info?.mtimeMs}`;
+      if (known?.of !== of) known = { of, what: sha256(path).then((sum) => [basename(path), sum]) };
+      return known.what;
     },
   };
 };
@@ -146,6 +151,12 @@ export interface FolderRules {
   /** What fits, in words, such as `that merge-pdf takes`. */
   wanted: string;
   warn: (text: string) => void;
+  /** Patterns of files that stay out, although they were found or named. */
+  exclude: string[];
+  /** Files of ours, such as a record, that are no input wherever they lie. As `keyOf`. */
+  skip: ReadonlySet<string>;
+  /** Files can still come, so finding none is no mistake. */
+  mayBeEmpty: boolean;
   /** The file that `-` stands for. */
   piped: () => Source;
 }
@@ -159,37 +170,75 @@ const byName = (a: string, b: string): number => compare(a, b) || (a < b ? -1 : 
 /** The packages that a project has installed. With them `**\/*.md` would be thousands of files that nobody means. */
 const PACKAGES = "**/node_modules/**";
 
-/** What a pattern finds in a folder, without what lies where the results go. The hint is for when that is all. */
+const FIND = {
+  onlyFiles: true,
+  expandDirectories: false,
+  // A symbolic link leads elsewhere, perhaps to a file that nobody meant to send. It is followed when it is named.
+  followSymbolicLinks: false,
+} as const;
+
+type Rules = FolderRules & { exclusion: Exclusion };
+
+/** What a pattern finds in a folder, without what lies where the results go. The hint is for when that is all, and `held`
+ * is what --exclude has left out. */
 const search = async (
   pattern: string,
   folder: string,
-  { out }: FolderRules,
-): Promise<{ files: string[]; hint: string }> => {
-  const found = await glob(pattern, {
-    cwd: folder,
-    onlyFiles: true,
-    expandDirectories: false,
-    // A symbolic link leads elsewhere, perhaps to a file that nobody meant to send. It is followed when it is named.
-    followSymbolicLinks: false,
-    ignore: pattern.includes("node_modules") ? [] : [PACKAGES],
-  });
+  rules: Rules,
+): Promise<{ files: string[]; held: string[]; hint: string }> => {
+  const { out, skip } = rules;
+  const ignore = pattern.includes("node_modules") ? [] : [PACKAGES];
+  const find = (caseSensitiveMatch: boolean) => glob(pattern, { ...FIND, cwd: folder, caseSensitiveMatch, ignore });
+  const found = await find(true);
   // With the separator at the end, so that `out` is not the beginning of `outside`.
   const here = keyOf(join(folder, sep));
   const results = keyOf(join(out.folder ?? folder, sep));
+  // Its own results would be new files for it, without end.
+  if (rules.mayBeEmpty && out.folder && results === here)
+    throw new UsageError("--watch needs a folder of its own for the results, such as --out done.");
   const isResult = (one: string) => {
     const key = keyOf(resolve(folder, one));
     return key === keyOf(out.file ?? "") || (results !== here && results.startsWith(here) && key.startsWith(results));
   };
-  const files = found.filter((one) => !isResult(one)).sort(byName);
-  return { files, hint: files.length < found.length ? " Files that lie where the results go do not count." : "" };
+  const isInput = (one: string) => !isResult(one) && !skip.has(keyOf(resolve(folder, one)));
+  const files: string[] = [];
+  const held: string[] = [];
+  for (const one of found.filter(isInput).sort(byName))
+    (rules.exclusion.holds(resolve(folder, one), folder) ? held : files).push(one);
+  let hint = found.some(isResult) ? " Files that lie where the results go do not count." : "";
+
+  if (/[a-z]/i.test(extname(pattern))) {
+    const known = new Set(found);
+    // Only for the ending: a whole name in capital letters can be another file on purpose.
+    const loud = (await find(false))
+      .filter((one) => !known.has(one) && isInput(one) && extname(one) !== extname(one).toLowerCase())
+      .filter((one) => rules.exclusion.rulesFor(resolve(folder, one), folder).length === 0)
+      .sort(byName);
+    const [first] = loud;
+    if (first) {
+      const [is, them] = loud.length === 1 ? ["its ending is", "it"] : ["their endings are", "them"];
+      const text = `${plural(loud.length, "file")} left out, because ${is} in capital letters, such as ${first}. A pattern with *${extname(first)} finds ${them}.`;
+      if (files.length + held.length > 0 || rules.mayBeEmpty) rules.warn(text);
+      else hint += ` ${text}`;
+    }
+  }
+  return { files, held, hint };
 };
 
-const filesIn = async (text: string, folder: string, rules: FolderRules): Promise<Source[]> => {
+const filesIn = async (text: string, folder: string, rules: Rules): Promise<Source[]> => {
   if (rules.needsOut) throw new UsageError(`${text} is a folder: say with --out where the results go.`);
-  const { files: all, hint } = await search("**/*", folder, rules);
-  const fitting = await rules.fits([...new Set(all.map(endingOf))]);
+  const { files: all, held, hint } = await search("**/*", folder, rules);
+  const fittingOf = (files: string[]) => rules.fits([...new Set(files.map(endingOf))]);
+  const fitting = await fittingOf(all);
   const taken = all.filter((one) => fitting.has(endingOf(one)));
-  if (taken.length === 0) throw new UsageError(`There is no file in ${text} ${rules.wanted}.${hint}`);
+  // What --exclude has emptied is no slip: the other files go on, and without any `expandInputs` says so.
+  const isEmptied = async () => {
+    if (held.length === 0 || all.length === 0) return held.length > 0;
+    const those = await fittingOf(held);
+    return held.some((one) => those.has(endingOf(one)));
+  };
+  if (taken.length === 0 && !rules.mayBeEmpty && !(await isEmptied()))
+    throw new UsageError(`There is no file in ${text} ${rules.wanted}.${hint}`);
   if (taken.length < all.length) {
     const left = all.filter((one) => !fitting.has(endingOf(one)));
     const kinds = [...new Set(left.map((one) => extname(one).toLowerCase() || "no ending"))].sort();
@@ -199,32 +248,24 @@ const filesIn = async (text: string, folder: string, rules: FolderRules): Promis
   return taken.map((one) => inside(folder, one));
 };
 
-/** Parentheses are part of a name, as in `IMG (*).jpg`. They group only in `!(a)` and with a choice, as in `@(a|b)`. */
-const withPlainParentheses = (pattern: string): string => {
-  const groups: boolean[] = [];
-  return pattern.replace(/\\.|!\(|[@+*?]\((?=[^()]*\|)|[()]/g, (found) => {
-    if (found.startsWith("\\")) return found;
-    if (found !== ")") groups.push(found.length === 2);
-    const isGroup = found === ")" ? groups.pop() : groups.at(-1);
-    return isGroup ? found : `\\${found}`;
-  });
-};
-
 /** The files that fit a pattern. Folders at its beginning that are there are meant as they are called. */
-const filesLike = async (text: string, cwd: string, rules: FolderRules): Promise<Source[]> => {
+const filesLike = async (text: string, cwd: string, rules: Rules): Promise<Source[]> => {
   // In a pattern a backslash means something else than between two folders of Windows.
   const parts = (process.platform === "win32" ? text.replaceAll("\\", "/") : text).split("/");
   const folderOf = (depth: number) => (depth === 0 ? cwd : resolve(cwd, `${parts.slice(0, depth).join("/")}/`));
   let depth = parts.length - 1;
   while (depth > 0 && !(await infoOf(folderOf(depth)))?.isDirectory()) depth--;
   const folder = folderOf(depth);
-  const { files, hint } = await search(withPlainParentheses(parts.slice(depth).join("/")), folder, rules);
-  if (files.length === 0) throw new UsageError(`No files match "${quotable(text)}".${hint}`);
+  const { files, held, hint } = await search(withPlainParentheses(parts.slice(depth).join("/")), folder, rules);
+  if (files.length === 0 && !rules.mayBeEmpty && held.length === 0)
+    throw new UsageError(`No files match "${quotable(text)}".${hint}`);
   return files.map((one) => inside(folder, one));
 };
 
 /** What the arguments stand for: files, folders, patterns, links and ids, each of them once. */
-export const expandInputs = async (texts: string[], cwd: string, rules: FolderRules): Promise<Source[]> => {
+export const expandInputs = async (texts: string[], cwd: string, given: FolderRules): Promise<Source[]> => {
+  const exclusion = new Exclusion(given.exclude, cwd);
+  const rules = { ...given, exclusion };
   const found = new Map<string, Source>();
   const add = (source: Source) => {
     const key = source.path ?? (typeof source.value === "string" ? source.value : source.shown);
@@ -233,7 +274,8 @@ export const expandInputs = async (texts: string[], cwd: string, rules: FolderRu
   for (const text of texts) {
     const one = text === "-" ? rules.piped() : await sourceOf(text, cwd);
     if (one) {
-      add(one);
+      // A shell makes many names of `docs/*`, so names are held back as well.
+      if (one.path === undefined || !(rules.skip.has(keyOf(one.path)) || exclusion.holds(one.path))) add(one);
       continue;
     }
     const path = resolve(cwd, text);
@@ -244,5 +286,10 @@ export const expandInputs = async (texts: string[], cwd: string, rules: FolderRu
     if (!isDynamicPattern(text)) throw new UsageError(`No file at ${resolve(cwd, quotable(text))}.`);
     (await filesLike(text, cwd, rules)).forEach(add);
   }
+  if (found.size === 0 && exclusion.count > 0 && !rules.mayBeEmpty)
+    throw new UsageError("--exclude leaves out every file.");
+  if (found.size === 0 && !rules.mayBeEmpty) throw new UsageError("There is only the record of this command here.");
+  if (exclusion.count > 0) rules.warn(`${plural(exclusion.count, "file")} left out by --exclude.`);
+  for (const one of found.size > 0 ? exclusion.unused : []) rules.warn(`--exclude "${one}" fits none of the files.`);
   return [...found.values()];
 };
