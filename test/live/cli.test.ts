@@ -3,10 +3,13 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { execFile, spawn } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { verifyWebhook } from "@novitora/sdk/node";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // Runs the built command line as a user would. It needs NOVITORA_API_KEY; a test key is enough and costs nothing,
 // because every file here is one of the public samples. NOVITORA_BASE_URL points it at another address.
@@ -58,6 +61,28 @@ describe.concurrent("live", () => {
   it("prints what a tool finds out", async () => {
     // The same work would give the job of the last run, and somebody can have deleted that.
     expect(JSON.parse((await cli("run file-info offer.pdf --again")).out)).toMatchObject({ format: "pdf" });
+  });
+
+  it("hands the end of a job to a program on this computer", async () => {
+    const heard: { type: string; data: { id: string } }[] = [];
+    const program = createServer(async (request, response) => {
+      const body = Buffer.concat(await request.toArray());
+      const { secret } = JSON.parse(await readFile(join(dir, "novitora", "webhook.json"), "utf8"));
+      heard.push((await verifyWebhook(body, request.headers, { secret })) as never);
+      response.end();
+    });
+    await new Promise<void>((resolve) => program.listen(0, "127.0.0.1", resolve));
+    const to = `localhost:${(program.address() as AddressInfo).port}`;
+    const env = { ...process.env, XDG_CONFIG_HOME: dir };
+    const listening = spawn(process.execPath, [PROGRAM, "listen", "--to", to], { env });
+    await new Promise<void>((resolve) =>
+      listening.stderr.on("data", (text) => String(text).includes("Waits for events") && resolve()),
+    );
+    const id = (await cli(`convert ${sample("offer.pdf")} --to png --no-wait`)).out.trim();
+    await vi.waitFor(() => expect(heard.map((one) => one.data.id)).toContain(id), { timeout: 45_000, interval: 200 });
+    listening.kill("SIGINT");
+    expect(await new Promise((resolve) => listening.once("exit", resolve))).toBe(130);
+    program.close();
   });
 
   it("lists tools and formats without a key", async () => {
