@@ -5,6 +5,7 @@ import { access, constants } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Download, type FileObject, type Job, type Novitora, NovitoraError, save } from "@novitora/sdk/node";
 import { infoOf, keyOf, oneLine, pathsOf, UsageError } from "./inputs.js";
+import { type Ends, sendOn } from "./pipe.js";
 import type { Task } from "./plan.js";
 import { sizesInZip } from "./zip.js";
 
@@ -30,18 +31,23 @@ export interface Place {
   /** Every file on its own, not one ZIP. */
   each: boolean;
   overwrite: boolean;
+  /** It is written to the standard output, and nothing is saved. */
+  pipe?: boolean;
 }
 
 export const stemOf = (name: string): string => basename(name, extname(name));
 
-/** What `--out` means: a folder when it ends with `/`, is one already, or has no ending as `x.pdf` has. */
+/** What `--out` means: a folder when it ends with `/`, is one already, or has no ending as `x.pdf` has. `-` is the pipe. */
 export const outOf = async (
   { out, each }: { out?: string; each?: boolean },
   cwd: string,
-): Promise<{ file?: string; folder?: string }> => {
+): Promise<{ file?: string; folder?: string; pipe?: boolean }> => {
   if (out === undefined) return {};
   if (out.trim() === "") throw new UsageError("--out is empty. Is a variable not set?");
-  if (out === "-") throw new UsageError("--out needs a file or a folder: results are not printed.");
+  if (out === "-") {
+    if (each) throw new UsageError("--each can make several files, and the pipe takes one. Give --out a folder.");
+    return { pipe: true };
+  }
   const path = resolve(cwd, out);
   const there = await infoOf(path);
   const isFolder = /[\\/]$/.test(out) || (there ? there.isDirectory() : extname(path) === "");
@@ -197,6 +203,21 @@ export const checkFree = async (path: string, overwrite: boolean): Promise<void>
     throw new NovitoraError(`${path} is ${there.isDirectory() ? "a folder" : "not a file"}, so nothing can go there.`);
   if (there && !overwrite)
     throw new NovitoraError(`${path} exists. Pass --overwrite to replace it, or --out to save elsewhere.`);
+};
+
+/** Writes what a job made into the pipe. False when it made no file. */
+export const pipeJob = async (
+  client: Novitora,
+  job: Job,
+  ends: Ends,
+  signal: AbortSignal,
+  tell: (text: string) => void,
+): Promise<boolean> => {
+  const count = mainOf(job).length;
+  if (count === 0) return false;
+  if (count > 1) tell("The result is several files, so a ZIP goes into the pipe.");
+  await sendOn(await client.download(job, { signal }), ends, signal);
+  return true;
 };
 
 /**

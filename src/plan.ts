@@ -3,7 +3,8 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { basename, dirname, extname, join } from "node:path";
 import { APIError, type components, NotFoundError, type Novitora } from "@novitora/sdk/node";
-import { expandInputs, keyOf, quotable, type Source, sourceOf, UsageError } from "./inputs.js";
+import { expandInputs, keyOf, pipedIn, quotable, type Source, sourceOf, UsageError } from "./inputs.js";
+import type { PipedFile } from "./pipe.js";
 import { bodyOf, freeEnd, type Name, outOf, type Place, pathFor, stemOf } from "./results.js";
 
 export type Tool = components["schemas"]["Tool"];
@@ -149,6 +150,8 @@ export interface Plan {
   tasksOf: (sources: Source[], kept?: Map<Source | undefined, string[]>) => Task[];
   /** Refuses what does not fit: too many files or too few, and results that have no place of their own. */
   check: (sources: Source[]) => void;
+  /** The same before a pipe is read, which can take long, and so before anybody knows what an earlier run has made. */
+  checkFirst: (looksBack: boolean) => void;
 }
 
 /** A path without its ending. */
@@ -160,7 +163,7 @@ export const planTasks = async (
   fields: Fields,
   texts: string[],
   flags: RunFlags,
-  { client, cwd, signal }: { client: Novitora; cwd: string; signal: AbortSignal },
+  { client, cwd, signal, pipe }: { client: Novitora; cwd: string; signal: AbortSignal; pipe: PipedFile },
   warn: (text: string) => void,
 ): Promise<Plan> => {
   // The main field stands first. `convert` has one for a single file, and one for several in one job.
@@ -189,15 +192,27 @@ export const planTasks = async (
     if (!most) throw new UsageError(`${tool.name} takes no file as \`${field}\`.`);
     if (beside.filter(([name]) => name === field).length === most)
       throw new UsageError(`${tool.name} takes only ${most === 1 ? "one file" : `${most} files`} as \`${field}\`.`);
+    if (value === "-")
+      throw new UsageError("Only the file of the tool itself can come through the pipe, not one of --file.");
     const source = await sourceOf(value, cwd);
     if (!source) throw new UsageError(`No file at ${quotable(value)}.`);
     beside.push([field, source]);
   }
+  // The name of what comes through the pipe says what it is, so a tool without this option needs none.
+  const format = fields.from_format;
+  const isPiped = main !== undefined && texts.includes("-");
+  if (isPiped && !(tool.input_schema as Schema).properties?.from_format) delete fields.from_format;
   checkFields(tool, fields, new Set([...(main ? [main.name] : []), ...beside.map(([field]) => field)]));
 
   const out = await outOf(flags, cwd);
   const savesFiles = flags.wait && tool.returns_files;
-  if (!savesFiles && (flags.out !== undefined || flags.each))
+  if (out.pipe && flags.json)
+    throw new UsageError("--json and --out - both write to the standard output. Take one of them.");
+  if (out.pipe && !flags.wait)
+    throw new UsageError(
+      "--no-wait only starts the job, so there is no result for the pipe. Leave --no-wait or --out - out.",
+    );
+  if (!savesFiles && !out.pipe && (flags.out !== undefined || flags.each))
     warn(`${flags.wait ? `${tool.name} makes no files` : "--no-wait only starts the jobs"}, so nothing is saved.`);
   const needsOut = savesFiles && flags.out === undefined;
   if (isTogether && needsOut)
@@ -225,6 +240,7 @@ export const planTasks = async (
         fits,
         wanted: isConvert ? `that can become ${fields.to}` : `that ${tool.name} takes`,
         warn,
+        piped: () => pipedIn(pipe, format),
       })
     : [];
 
@@ -237,7 +253,7 @@ export const planTasks = async (
   // only we give, so also when `a.jpg` has changed since. Where this run would not call a result so, because it goes
   // elsewhere or ends in another way, that is a file like any other.
   const made = new Set<string>();
-  for (const one of tool.returns_files && !out.file ? found : []) {
+  for (const one of tool.returns_files && !out.file && !out.pipe ? found : []) {
     if (!one.path || keyOf(dirname(one.path)) !== keyOf(folderOf(one))) continue;
     for (const keepsEnding of [true, false]) {
       const name = { input: basename(one.path), keepsEnding, more: `-${tool.name}` };
@@ -268,7 +284,7 @@ export const planTasks = async (
     const isOurs = !isTogether && !fields.file_name;
     // Sorted, so that the names do not depend on the order in which the files are given.
     const local = sources
-      .flatMap((one) => (isOurs && one.path ? [{ one, input: basename(one.path), key: keyOf(one.path) }] : []))
+      .flatMap((one) => (isOurs && one.name ? [{ one, input: one.name, key: keyOf(one.path ?? one.name) }] : []))
       .sort((a, b) => (a.key < b.key ? -1 : 1));
     const stems = new Map<string, number>();
     for (const { one, input } of local) {
@@ -307,8 +323,9 @@ export const planTasks = async (
         isTaken: (path) => isTaken(bare(path), extname(path), first),
         each: flags.each === true,
         overwrite: flags.overwrite === true,
+        ...(out.pipe ? { pipe: true } : {}),
       };
-      const isKnown = savesFiles && (out.file || (name && fields.to));
+      const isKnown = savesFiles && !out.pipe && (out.file || (name && fields.to));
       return {
         files: [...files.map((one): [string, Source] => [main?.name as string, one]), ...beside],
         place,
@@ -319,7 +336,8 @@ export const planTasks = async (
     return !main || isTogether ? [taskOf(sources)] : sources.map((one) => taskOf([one]));
   };
 
-  const check = (sources: Source[]): void => {
+  /** `certain` are the ones that no earlier run can have made, so that the others do not count yet. */
+  const check = (sources: Source[], certain = sources): void => {
     if (main && isTogether) {
       // A job gives all its files, so one of them can be enough.
       const least = sources.some(({ value }) => /^job_/.test(String(value))) ? 1 : main.min_files;
@@ -327,7 +345,9 @@ export const planTasks = async (
         throw new UsageError(`${tool.name} takes ${main.min_files} to ${main.max_files} files, not ${sources.length}.`);
       return;
     }
-    if (sources.length > 1) {
+    if (certain.length > 1) {
+      if (out.pipe)
+        throw new UsageError(`--out - takes one result, but there are ${sources.length}. Give --out a folder instead.`);
       if (out.file)
         throw new UsageError(
           `--out ${flags.out} is one file, but there are ${sources.length} results. End it with / for a folder.`,
@@ -338,10 +358,10 @@ export const planTasks = async (
     }
     // Two files of one name could only be told apart by a number, and nobody would know which is which.
     const seen = new Map<string, Source>();
-    for (const one of savesFiles ? sources : []) {
-      if (!one.path) continue;
+    for (const one of savesFiles && !out.pipe ? certain : []) {
+      if (!one.name) continue;
       // With --each the API chooses the names, and it knows nothing of the other files.
-      const key = keyOf(join(folderOf(one), flags.each ? stemOf(one.path) : basename(one.path)));
+      const key = keyOf(join(folderOf(one), flags.each ? stemOf(one.name) : one.name));
       const other = seen.get(key);
       if (other)
         throw new UsageError(
@@ -350,5 +370,13 @@ export const planTasks = async (
       seen.set(key, one);
     }
   };
-  return { sources, left: found.length - sources.length, tasksOf, check };
+  const checkFirst = (looksBack: boolean): void => {
+    const places = new Set(sources.map((one) => keyOf(out.file ?? folderOf(one))));
+    const isCertain = ({ path }: Source) =>
+      !path ||
+      !places.has(keyOf(out.file ? path : dirname(path))) ||
+      endings?.every((one) => keyOf(one) !== keyOf(extname(path)));
+    check(sources, looksBack ? sources.filter(isCertain) : sources);
+  };
+  return { sources, left: found.length - sources.length, tasksOf, check, checkFirst };
 };

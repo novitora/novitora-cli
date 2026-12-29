@@ -3,21 +3,27 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { dirname } from "node:path";
 import { type ClientOptions, hasEnded, type Job, Novitora } from "@novitora/sdk/node";
-import { Command, CommanderError, InvalidArgumentError } from "commander";
-import { UsageError } from "./inputs.js";
+import { Argument, Command, CommanderError, InvalidArgumentError } from "commander";
+import { complete, SCRIPTS } from "./completion.js";
+import { examine, linesOf } from "./doctor.js";
+import { oneLine, UsageError } from "./inputs.js";
+import { PipedFile } from "./pipe.js";
 import { type RunFlags, type Schema, toolOf } from "./plan.js";
-import { checkFolder, checkFree, outOf, type Place, saveJob } from "./results.js";
+import { checkFolder, checkFree, outOf, type Place, pipeJob, saveJob } from "./results.js";
 import {
+  blankResult,
   type Context,
   describe,
   EXIT_FAILED,
   EXIT_OK,
+  EXIT_REFUSED,
   EXIT_STOPPED,
   EXIT_USAGE,
   exitOf,
   type Io,
   NotReadyError,
   printPath,
+  type Result,
   runTool,
   say,
   sayError,
@@ -59,6 +65,19 @@ const processIo: Io = {
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),
   stdin: readStdin,
+  stdinBytes: () => process.stdin,
+  stdoutBytes: (bytes) =>
+    new Promise((resolve, reject) => {
+      process.stdout.write(bytes, (error) => (error ? reject(error) : resolve()));
+    }),
+  isTerminal: {
+    get stdin() {
+      return process.stdin.isTTY === true;
+    },
+    get stdout() {
+      return process.stdout.isTTY === true;
+    },
+  },
 };
 
 const EXAMPLES = `
@@ -71,13 +90,31 @@ Examples:
   $ novitora run split-pdf https://example.com/book.pdf -O every=6 --each --out chapters/
   $ novitora tools compress-pdf
   $ novitora listen --to localhost:3000/novitora
+  $ cat report.docx | novitora convert - --from docx --to pdf --out - > report.pdf
+
+A folder stands for all files in it that fit, those of its subfolders too, and --out keeps the subfolders.
+After a stop or a crash the same command goes on where it was, and nothing is paid twice. With --json, \`run\` and \`convert\` print a
+list with an entry for each job: \`error\` says why one failed. Nothing ever asks a question.
+Something does not work? \`novitora doctor\` looks at the key, the network and the folder, and says what to do.
 
 Exit codes: 0 done, 1 a file failed, 2 wrong command line, 3 key, credits or a limit, 4 not ready within --max-wait,
 130 stopped.
 
 Docs: https://novitora.com/docs/api/cli`;
 
-const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Command => {
+/** What the command line has said so far, for the case that it fails. */
+interface Heard {
+  /** Such as `run` or `jobs wait`. */
+  command: string[];
+}
+
+const buildProgram = (
+  run: RunOptions,
+  io: Io,
+  pipe: PipedFile,
+  heard: Heard,
+  done: (code: number) => void,
+): Command => {
   const env = run.env ?? process.env;
   const cwd = run.cwd ?? process.cwd();
   const signal = run.signal ?? new AbortController().signal;
@@ -89,7 +126,10 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
     .showHelpAfterError("Add --help to see how it is used.")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
-    .addHelpText("after", EXAMPLES);
+    .addHelpText("after", EXAMPLES)
+    .hook("preSubcommand", (_, one) => {
+      heard.command = [one.name()];
+    });
 
   const contextFor = (needsKey = true): Context => {
     // Never as an option: everybody on the machine can read the command line of a running program.
@@ -107,7 +147,7 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
         userAgent: [env.NOVITORA_USER_AGENT, `novitora-cli/${VERSION}`].filter(Boolean).join(" "),
         ...run.client,
       });
-      return { client, apiKey: apiKey ?? "", io, env, cwd, signal };
+      return { client, apiKey: apiKey ?? "", io, env, cwd, signal, pipe };
     } catch (error) {
       // A key or an address that cannot be right. The library calls the address by its own name.
       throw new UsageError((error as Error).message.replace(/^baseURL\b/, "NOVITORA_BASE_URL"));
@@ -123,7 +163,10 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
       .option("-E, --option-env <name=VARIABLE>", "an option from an environment variable, such as a password", collect)
       .option("--options <json>", "options as a JSON object; - reads it from the standard input")
       .option("-F, --file <field=path>", "a file for another field of the tool, such as subtitles=film.srt", collect)
-      .option("-o, --out <path>", "a folder for the results, or the file when there is one result")
+      .option(
+        "-o, --out <path>",
+        "a folder for the results, or the file when there is one result; - writes it to the standard output",
+      )
       .option("--each", "save every file of a job on its own instead of one ZIP")
       .option("--together", "one job with all the files, such as several pictures in one PDF")
       .option("--overwrite", "replace files that exist")
@@ -136,14 +179,14 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
   withRunOptions(program.command("run"))
     .description("Run a tool on files, folders, patterns or https:// links. `novitora tools` lists the tools.")
     .argument("<tool>", "such as compress-pdf")
-    .argument("[files...]", 'such as report.pdf, photos/ or "docs/*.docx"')
+    .argument("[files...]", 'such as report.pdf, photos/ or "docs/*.docx"; - reads the standard input')
     .action(async (tool: string, files: string[], flags: RunFlags) =>
       done(await runTool(tool, files, flags, contextFor())),
     );
 
   withRunOptions(program.command("convert"))
     .description("Turn files into another format. Short for `novitora run convert`.")
-    .argument("[files...]", 'such as report.docx, letters/ or "docs/*.docx"')
+    .argument("[files...]", 'such as report.docx, letters/ or "docs/*.docx"; - reads the standard input')
     .action(async (files: string[], flags: RunFlags) => done(await runTool("convert", files, flags, contextFor())));
 
   program
@@ -206,7 +249,12 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
       }
     });
 
-  const jobs = program.command("jobs").description("List, read, fetch, cancel or delete jobs.");
+  const jobs = program
+    .command("jobs")
+    .description("List, read, fetch, cancel or delete jobs.")
+    .hook("preSubcommand", (_, one) => {
+      heard.command = ["jobs", one.name()];
+    });
   jobs
     .command("list")
     .description("List the newest jobs.")
@@ -229,6 +277,7 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
     .command("get")
     .description("Print a job as JSON.")
     .argument("<id>")
+    .option("--json", "print as JSON, which it does in any case")
     .action(async (id: string) => {
       const job = await contextFor().client.jobs.get(id, {}, { signal });
       print(job);
@@ -238,48 +287,72 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
     .command("wait")
     .description("Wait for a job and save its result.")
     .argument("<id>")
-    .option("-o, --out <path>", "a folder, or the file to save it as; the current folder when left out")
+    .option(
+      "-o, --out <path>",
+      "a folder, or the file to save it as; - is the standard output; else the current folder",
+    )
     .option("--each", "save every file on its own instead of one ZIP")
     .option("--overwrite", "replace files that exist")
     .option("--max-wait <seconds>", "stop waiting after this long; the job goes on", seconds)
-    .action(async (id: string, flags: { out?: string; each?: boolean; overwrite?: boolean; maxWait?: number }) => {
+    .option("--json", "print one JSON list instead of paths")
+    .action(async (id: string, flags: WaitFlags) => {
       const context = contextFor();
       const out = await outOf(flags, cwd);
+      if (out.pipe && flags.json)
+        throw new UsageError("--json and --out - both write to the standard output. Take one of them.");
       const folder = out.folder ?? (out.file ? dirname(out.file) : cwd);
       // Before the waiting, which can take an hour. Without --out the job may be one that saves nothing.
-      if (flags.out !== undefined) await checkFolder(folder);
+      if (flags.out !== undefined && !out.pipe) await checkFolder(folder);
       if (out.file) await checkFree(out.file, flags.overwrite === true);
       const maxWait = flags.maxWait === undefined ? {} : { maxWait: flags.maxWait * 1000 };
-      const job = await context.client.wait(id, { signal, ...maxWait });
-      if (!hasEnded(job)) throw new NotReadyError(flags.maxWait);
-      if (job.output_count > 0) await checkFolder(folder);
-      const place: Place = {
-        folder,
-        name: undefined,
-        isTaken: () => false,
-        tool: job.tool,
-        overwrite: flags.overwrite === true,
-        each: flags.each === true,
-        ...out,
-      };
-      const paths = await saveJob(context.client, job, place, signal);
-      for (const path of paths) printPath(io, path);
-      if (paths.length === 0) print(job.data);
+      const result: Result = { ...blankResult(), job_id: id };
+      const note = ({ inputs, status, data, credits, warnings }: Job) =>
+        Object.assign(result, { inputs: inputs.map(({ name }) => name), status, data, credits, warnings });
+      try {
+        const job = await context.client.wait(id, { signal, ...maxWait, onUpdate: note });
+        note(job);
+        if (!hasEnded(job)) throw new NotReadyError(flags.maxWait);
+        if (out.pipe && (await pipeJob(context.client, job, io, signal, (text) => say(io, text)))) return;
+        if (job.output_count > 0 && !out.pipe) await checkFolder(folder);
+        const place: Place = {
+          folder,
+          name: undefined,
+          isTaken: () => false,
+          tool: job.tool,
+          overwrite: flags.overwrite === true,
+          each: flags.each === true,
+          ...out,
+        };
+        result.outputs = await saveJob(context.client, job, place, signal);
+        if (flags.json) return print([result]);
+        for (const path of result.outputs) printPath(io, path);
+        if (result.outputs.length === 0) print(job.data);
+      } catch (error) {
+        if (!flags.json || signal.aborted) throw error;
+        result.error = describe(error);
+        sayError(io, "", result.error);
+        print([result]);
+        done(error instanceof UsageError ? EXIT_USAGE : exitOf(error));
+      }
     });
   jobs
     .command("cancel")
     .description("Stop a job.")
     .argument("<id>")
-    .action(async (id: string) => {
+    .option("--json", "print the job as JSON")
+    .action(async (id: string, flags: { json?: boolean }) => {
       const job = await contextFor().client.jobs.cancel(id, { signal });
+      if (flags.json) return print(job);
       io.stdout(`${job.status}\n`);
     });
   jobs
     .command("delete")
     .description("Delete a job with its files now, not after 24 hours.")
     .argument("<id>")
-    .action(async (id: string) => {
+    .option("--json", "print as JSON")
+    .action(async (id: string, flags: { json?: boolean }) => {
       await contextFor().client.jobs.delete(id, { signal });
+      if (flags.json) return print({ id, deleted: true });
       io.stdout("deleted\n");
     });
 
@@ -308,31 +381,97 @@ const buildProgram = (run: RunOptions, io: Io, done: (code: number) => void): Co
   program
     .command("account")
     .description("Show credits and limits as JSON.")
+    .option("--json", "print as JSON, which it does in any case")
     .action(async () => print(await contextFor().client.account.get({ signal })));
 
+  program
+    .command("doctor")
+    .description("Look at the version, the key, the network and the folder, and say what to do. Shows no key.")
+    .option("--json", "print as JSON")
+    .action(async (flags: { json?: boolean }) => {
+      const report = await examine({ env, cwd, signal, ...(run.client ? { client: run.client } : {}) });
+      if (flags.json) print(report);
+      else io.stdout(linesOf(report));
+      const failed = report.checks.filter(({ status }) => status === "fail").map(({ name }) => name);
+      if (failed.length > 0)
+        done(failed.some((one) => one === "key" || one === "credits") ? EXIT_REFUSED : EXIT_FAILED);
+    });
+
+  program
+    .command("completion")
+    .description("Print the script that lets the Tab key complete commands, tools, options and formats.")
+    .addArgument(new Argument("<shell>").choices(Object.keys(SCRIPTS)))
+    .action((shell: string) => {
+      io.stdout(SCRIPTS[shell] as string);
+    });
+
   return program;
+};
+
+interface WaitFlags {
+  out?: string;
+  each?: boolean;
+  overwrite?: boolean;
+  maxWait?: number;
+  json?: boolean;
+}
+
+/** True when `--json` stands on the line, also when the line is wrong and commander has given up on it. */
+const wantsJson = (argv: string[]): boolean => {
+  const end = argv.indexOf("--");
+  return (end < 0 ? argv : argv.slice(0, end)).includes("--json");
+};
+/** These print a list with an entry for each job, and so they do when nothing was sent. */
+const LISTS = ["run", "convert", "jobs wait"];
+
+/** What the Tab key offers. It asks without the key, and says nothing when something is wrong. */
+const offer = async (argv: string[], program: Command, options: RunOptions, io: Io): Promise<void> => {
+  const env = options.env ?? process.env;
+  const address = env.NOVITORA_BASE_URL ? { baseURL: env.NOVITORA_BASE_URL } : {};
+  const client = new Novitora({ apiKey: null, ...address, userAgent: `novitora-cli/${VERSION}`, ...options.client });
+  io.stdout(await complete(program, argv, client, env, options.signal ?? new AbortController().signal));
 };
 
 /** Runs the command line and gives its exit code; it never ends the process itself. */
 export const run = async (argv: string[], options: RunOptions = {}): Promise<number> => {
   const io: Io = { ...processIo, ...options.io };
+  const pipe = new PipedFile(io);
+  const heard: Heard = { command: [] };
   let code: number = EXIT_OK;
+  const program = buildProgram(options, io, pipe, heard, (one) => {
+    code = one;
+  });
+  /** The answer to a line that has failed as a whole, for whoever asked for JSON. */
+  const tellJson = (error: NonNullable<Result["error"]>) => {
+    if (!wantsJson(argv)) return;
+    const answer = LISTS.includes(heard.command.join(" ")) ? [{ ...blankResult(), error }] : { error };
+    io.stdout(`${JSON.stringify(answer, null, 2)}\n`);
+  };
   try {
-    await buildProgram(options, io, (one) => {
-      code = one;
-    }).parseAsync(argv, { from: "user" });
+    if (argv[0] === "__complete") await offer(argv.slice(1), program, options, io).catch(() => {});
+    else await program.parseAsync(argv, { from: "user" });
     return code;
   } catch (error) {
     if (options.signal?.aborted) {
       say(io, "stopped.");
+      tellJson({ message: "Stopped.", code: "stopped", param: null, request_id: null });
       return EXIT_STOPPED;
     }
-    if (error instanceof CommanderError) return error.exitCode === 0 ? EXIT_OK : EXIT_USAGE;
+    if (error instanceof CommanderError) {
+      if (error.exitCode === 0) return EXIT_OK;
+      const message = oneLine(error.message.replace(/^error: /, ""));
+      tellJson({ message, code: "wrong_command", param: null, request_id: null });
+      return EXIT_USAGE;
+    }
+    const told = describe(error);
+    tellJson(told);
     if (error instanceof UsageError) {
       say(io, error.message);
       return EXIT_USAGE;
     }
-    sayError(io, "", describe(error));
+    sayError(io, "", told);
     return exitOf(error);
+  } finally {
+    await pipe.remove();
   }
 };

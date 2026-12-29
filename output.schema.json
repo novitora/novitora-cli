@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/novitora/novitora-cli/main/output.schema.json",
+  "title": "What `novitora … --json` prints",
+  "description": "One JSON document on the standard output, whatever the exit code is. `$defs` has the form of each command's answer. Fields can be added at any time, so skip what you do not know. What comes from the API unchanged is described in full at https://api.novitora.com/v1/openapi.json.",
+  "anyOf": [
+    { "$ref": "#/$defs/results" },
+    { "$ref": "#/$defs/report" },
+    { "$ref": "#/$defs/tools" },
+    { "$ref": "#/$defs/tool" },
+    { "$ref": "#/$defs/formats" },
+    { "$ref": "#/$defs/jobs" },
+    { "$ref": "#/$defs/job" },
+    { "$ref": "#/$defs/deleted" },
+    { "$ref": "#/$defs/account" },
+    { "$ref": "#/$defs/failure" }
+  ],
+  "$defs": {
+    "results": {
+      "description": "`run`, `convert` and `jobs wait`: a list with an entry for each job, in the order of the files. When the line itself is wrong or nothing could begin, it has one entry whose `error` says why.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/result" }
+    },
+    "result": {
+      "description": "One job.",
+      "type": "object",
+      "required": ["inputs", "job_id", "status", "outputs", "data", "credits", "warnings", "error"],
+      "properties": {
+        "inputs": {
+          "description": "The files of the job: whole paths, links without what follows their `?`, ids, or `-` for the pipe. From `jobs wait` only their names.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "job_id": { "description": "Null when no job has begun.", "type": ["string", "null"] },
+        "status": {
+          "description": "`not_started`, or the state of the job: `queued`, `running`, `succeeded`, `failed` or `canceled`. A new one can come, and means that the job has not ended.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Where the results are saved: whole paths.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "data": {
+          "description": "What a tool such as `file-info` found out, else null.",
+          "type": ["object", "null"]
+        },
+        "credits": {
+          "description": "What the job has cost, also when an earlier run paid for it. Null when no job has begun.",
+          "type": ["number", "null"]
+        },
+        "warnings": {
+          "description": "What the API says about a result that is not quite as asked for.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/warning" }
+        },
+        "error": {
+          "description": "Why there is no result, or null.",
+          "anyOf": [{ "$ref": "#/$defs/error" }, { "type": "null" }]
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "description": "For programs.", "type": "string" },
+        "message": { "description": "For people. The words can change.", "type": "string" }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["message", "code", "param", "request_id"],
+      "properties": {
+        "message": { "description": "For people. The words can change.", "type": "string" },
+        "code": {
+          "description": "For programs: a code of the API (https://novitora.com/docs/api/errors), `wrong_command` or `stopped`. Null when there is none, such as for a connection that broke.",
+          "type": ["string", "null"]
+        },
+        "param": { "description": "The option that the error is about.", "type": ["string", "null"] },
+        "request_id": { "description": "Quote it when you write to us.", "type": ["string", "null"] }
+      }
+    },
+    "failure": {
+      "description": "Every other command, when it could not answer.",
+      "type": "object",
+      "required": ["error"],
+      "properties": { "error": { "$ref": "#/$defs/error" } }
+    },
+    "report": {
+      "description": "`doctor`.",
+      "type": "object",
+      "required": ["version", "ok", "checks"],
+      "properties": {
+        "version": { "description": "The version of this command.", "type": "string" },
+        "ok": { "description": "False when a check has failed.", "type": "boolean" },
+        "checks": { "type": "array", "items": { "$ref": "#/$defs/check" } }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": ["name", "status", "message", "hint"],
+      "properties": {
+        "name": {
+          "description": "`version`, `node`, `system`, `key`, `credits`, `proxy`, `clock`, `api`, `uploads`, `results` or `folder`. `uploads` and `results` are left out when NOVITORA_BASE_URL is set.",
+          "type": "string"
+        },
+        "status": {
+          "description": "`warn` can wait, or could not be looked at.",
+          "enum": ["ok", "warn", "fail"]
+        },
+        "message": { "description": "For people. The words can change.", "type": "string" },
+        "hint": { "description": "What to do about it, or null.", "type": ["string", "null"] }
+      }
+    },
+    "tools": {
+      "description": "`tools`, from `GET /v1/tools`.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "title"],
+        "properties": { "name": { "type": "string" }, "title": { "type": "string" } }
+      }
+    },
+    "tool": {
+      "description": "`tools <tool>`, from `GET /v1/tools/{tool}`.",
+      "type": "object",
+      "required": ["name", "title", "description", "file_fields", "input_schema", "settings_schema", "docs_url"],
+      "properties": {
+        "name": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "file_fields": { "type": "array", "items": { "type": "object" } },
+        "input_schema": { "description": "A JSON Schema with the files and options.", "type": "object" },
+        "settings_schema": {
+          "description": "The same for what every tool takes, such as `reference`.",
+          "type": "object"
+        },
+        "docs_url": { "type": "string" }
+      }
+    },
+    "formats": {
+      "description": "`formats`, from `GET /v1/formats`.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "converts_to"],
+        "properties": {
+          "name": { "type": "string" },
+          "converts_to": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "jobs": {
+      "description": "`jobs list`, from `GET /v1/jobs`.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/job" }
+    },
+    "job": {
+      "description": "`jobs get` and `jobs cancel`, from `GET /v1/jobs/{id}`.",
+      "type": "object",
+      "required": ["id", "tool", "status", "created_at"],
+      "properties": {
+        "id": { "type": "string" },
+        "tool": { "type": "string" },
+        "status": { "type": "string" },
+        "created_at": { "type": "string" }
+      }
+    },
+    "deleted": {
+      "description": "`jobs delete`.",
+      "type": "object",
+      "required": ["id", "deleted"],
+      "properties": { "id": { "type": "string" }, "deleted": { "const": true } }
+    },
+    "account": {
+      "description": "`account`, from `GET /v1/account`.",
+      "type": "object",
+      "required": ["id", "credits"],
+      "properties": { "id": { "type": "string" }, "credits": { "type": "object" } }
+    }
+  }
+}

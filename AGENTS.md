@@ -32,8 +32,17 @@ patterns.
   the API (links, ids, `--each`) keep clear of these, and `saveJob` refuses what is left.
 - **Everything that can be known is refused before a byte is sent** (`plan.ts`), with exit code 2.
 - **Exit codes are a contract:** 0 done, 1 a file failed, 2 wrong command line, 3 key, credits or a limit, 4 not ready
-  within `--max-wait`, 130 stopped. So are the fields of `--json`.
-- **Paths go to the standard output, one per line;** everything else goes to the standard error, so output can be piped.
+  within `--max-wait`, 130 stopped.
+- **So is the form of `--json`,** in `output.schema.json`: whoever adds a field adds it there. Every test that runs with
+  `--json` is held against it, and `test/output.schema.1.3.json` keeps what first went out, so nothing can be taken away.
+  A wrong line answers in JSON too.
+- **`doctor` says only words of its own:** never what a server, an error or the environment said, because customers paste
+  it into a mail. It asks without the key, all but the one call that tries the key, and it alone asks npm.
+- **The pipe is a file on the disk** while the command runs (`src/pipe.ts`), and goes out as `stdin.<format>`: so its bytes name the
+  work, and the same pipe again is not paid again.
+- **Tab asks the API** for the names, at most once a day, without the key and for three seconds at most.
+- **Paths go to the standard output, one per line,** or with `--out -` the bytes of the one result. Everything else goes
+  to the standard error, so output can be piped.
 - **No secret is shown:** neither the key nor an option stands in a message, a link is shown without what follows its
   `?`, also when its `https://` is missing (`quotable`), and there is no flag for the key.
 - **Nothing is sent that nobody meant:** folders and patterns leave out hidden files, `node_modules` and symbolic links.
@@ -61,7 +70,8 @@ patterns.
 
 `src/program.ts` the commands and flags · `src/plan.ts` which jobs a command line means, and every check before the
 start · `src/inputs.ts` files, folders, patterns and links · `src/run.ts` running them, what an earlier run made, exit
-codes · `src/results.ts` where a result goes and what may be replaced · `src/webhooks/` the commands `listen` and
+codes · `src/results.ts` where a result goes and what may be replaced · `src/pipe.ts` what `-` stands for ·
+`src/doctor.ts` what can be wrong around it · `src/completion.ts` the Tab key · `src/webhooks/` the commands `listen` and
 `trigger`: `events.ts` what an event holds, `deliver.ts` one signed call and what came back, `near.ts` where it may go,
 `settings.ts` the secret of this computer · `src/cli.ts` the program itself ·
 `test/api.ts` a small Novitora in memory, which the tests in `test/cli.test.ts` run against · `test/live/` tests against
