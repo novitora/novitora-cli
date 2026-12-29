@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.4.0",
+  "commit": "b9824a8f6863bac2114cb4db9800308e7a96db29",
+  "files": {
+    "novitora-1.4.0.tgz": "sha512-2ili19kjup3FUT5zS7dvW0BPlTubbeDC226d0Y4wrfbFp9FJyRWFqHZXhtlH6YRLzZmVy3yx+RZSb0VvxTIYCg=="
+  },
+  "pull_requests": {
+    "16": "a folder of thousands of files: its price, a limit, a record and watching a folder"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-29T23:12:40Z",
+  "key": "novitora-2026-1"
+}
