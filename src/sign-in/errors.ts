@@ -7,7 +7,7 @@ import { NovitoraError } from "@novitora/sdk/node";
 export class SignInError extends NovitoraError {
   constructor(
     message: string,
-    readonly code: "sign_in_ended" | "sign_in_failed" | "sign_in_unreachable" | "keychain_unavailable",
+    override readonly code: "sign_in_ended" | "sign_in_failed" | "sign_in_unreachable" | "keychain_unavailable",
   ) {
     super(message);
   }
