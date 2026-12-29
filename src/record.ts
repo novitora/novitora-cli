@@ -197,9 +197,13 @@ export class RunRecord {
   /**
    * The lines of what is done, in the order of what is asked. Equal work in several places counts as often as it was
    * done: first where it was done, then for files that were moved, so that one of the old ones is gone. While all are
-   * still there, these are copies and get a result of their own.
+   * still there, these are copies and get a result of their own. With `isAnywhere` the results are copied to where this
+   * run wants them, so it does not matter whether the old files are still there.
    */
-  async linesOf(asked: (Pick<Line, "tool" | "options" | "inputs"> | undefined)[]): Promise<(Line | undefined)[]> {
+  async linesOf(
+    asked: (Pick<Line, "tool" | "options" | "inputs"> | undefined)[],
+    { isAnywhere = false } = {},
+  ): Promise<(Line | undefined)[]> {
     const used = new Set<Line>();
     const take = (line: Line | undefined): Line | undefined => {
       if (!line || used.has(line)) return undefined;
@@ -223,7 +227,7 @@ export class RunRecord {
     for (const [at, one] of asked.entries()) {
       if (found[at] || !one) continue;
       for (const other of this.done.get(workOf(one))?.values() ?? [])
-        if (!used.has(other) && (await isMoved(other))) {
+        if (!used.has(other) && (isAnywhere || (await isMoved(other)))) {
           found[at] = take(other);
           break;
         }

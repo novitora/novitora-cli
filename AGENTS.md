@@ -58,6 +58,9 @@ patterns.
   fingerprint of the options, because one can be a password.
 - **`--exclude` holds back rather too much than too little** (`exclude.ts`): each file is compared by its own path and
   by every folder above it, however it was found. Never by a second search: that would begin in another place.
+- **Results from elsewhere** (`restore` of `RunOptions`, for our Action): a line of the record says what a file's results
+  are, and the caller brings copies of them. They go through the same doors as new results (`putBack`): nothing is
+  replaced, and what cannot be put back is done anew.
 - **No sum across a wait:** `sum += await …` reads the old sum before it waits, and eight files at the same time lose
   each other's part. Wait first, then add.
 - **Exit codes are a contract:** 0 done, 1 a file failed, 2 wrong command line, 3 key, credits or a limit, 4 not ready
@@ -109,7 +112,8 @@ growing · `src/exclude.ts` what stays out · `src/progress.ts` how far it is ·
 `src/sign-in/` signing in: `access.ts` which key counts and its renewal, `commands.ts` the commands, `browser.ts` the page
 and its answer, `server.ts` the sign-in server, `store.ts` the profiles on the disk, `lock.ts`, `keychain.ts` ·
 `test/api.ts` a small Novitora in memory, which
-`test/cli.test.ts` and `test/folder.test.ts` (big folders) run against · `test/live/` tests against
+`test/cli.test.ts`, `test/folder.test.ts` (big folders) and `test/library.test.ts` (what only a program can ask for) run
+against · `test/live/` tests against
 a real API · `scripts/` build and release helpers · `.release/` pinned release tools.
 
 ## Ownership, Licence Boundary, and Attribution

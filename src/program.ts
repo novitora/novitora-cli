@@ -24,6 +24,7 @@ import {
   type Io,
   NotReadyError,
   printPath,
+  type Restore,
   type Result,
   runTool,
   say,
@@ -52,6 +53,14 @@ export interface RunOptions {
   pace?: Pace;
   /** Milliseconds between two looks of `listen`, for tests. */
   lookEvery?: number;
+  /**
+   * For a program that keeps the results of earlier runs elsewhere, as our GitHub Action does: gives the files of a line
+   * of `--record`. They are put where this run saves its results. Undefined when they are lost, or not all there: then the
+   * work is done anew. What is in their way is an error, as for a new result.
+   */
+  restore?: Restore;
+  /** Is told what a pattern, a folder or a name found no file for. Then that is no mistake, and the others are done. */
+  nothingFound?: (text: string) => void;
 }
 
 const wholeNumber = (value: string): number => {
@@ -204,6 +213,8 @@ const buildProgram = (
       cwd,
       signal,
       pipe,
+      restore: run.restore,
+      nothingFound: run.nothingFound,
       ...(run.pace ? { pace: run.pace } : {}),
     };
   };

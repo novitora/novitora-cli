@@ -166,6 +166,8 @@ export interface Plan {
   check: (sources: Source[]) => void;
   /** The same before a pipe is read, which can take long, and so before anybody knows what an earlier run has made. */
   checkFirst: (sources: Source[], looksBack: boolean) => void;
+  /** The command names files, and none of them is there. */
+  lacksFiles: (sources: Source[]) => boolean;
 }
 
 /** A path without its ending. */
@@ -184,7 +186,19 @@ export const planTasks = async (
   fields: Fields,
   texts: string[],
   flags: RunFlags,
-  { client, cwd, signal, pipe }: { client: Novitora; cwd: string; signal: AbortSignal; pipe: PipedFile },
+  {
+    client,
+    cwd,
+    signal,
+    pipe,
+    nothingFound,
+  }: {
+    client: Novitora;
+    cwd: string;
+    signal: AbortSignal;
+    pipe: PipedFile;
+    nothingFound?: ((text: string) => void) | undefined;
+  },
   warn: (text: string) => void,
   skip: ReadonlySet<string> = new Set(),
 ): Promise<Plan> => {
@@ -271,6 +285,7 @@ export const planTasks = async (
       exclude: flags.exclude ?? [],
       skip,
       mayBeEmpty: flags.watch === true,
+      nothingFound,
     });
 
   const folderOf = ({ path, below }: Source): string =>
@@ -413,5 +428,6 @@ export const planTasks = async (
       endings?.every((one) => keyOf(one) !== keyOf(extname(path)));
     check(sources, looksBack ? sources.filter(isCertain) : sources);
   };
-  return { out, look, tasksOf, check, checkFirst };
+  const lacksFiles = (sources: Source[]): boolean => main !== undefined && sources.length === 0;
+  return { out, look, tasksOf, check, checkFirst, lacksFiles };
 };
