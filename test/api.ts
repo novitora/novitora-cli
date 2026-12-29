@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import type { components } from "@novitora/sdk/node";
 
-type Job = components["schemas"]["Job"];
+export type Job = components["schemas"]["Job"];
 type FileObject = components["schemas"]["FileObject"];
 
 /** A start as the API got it. */

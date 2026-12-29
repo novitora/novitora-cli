@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXIT_FAILED, EXIT_NOT_READY, EXIT_OK, EXIT_REFUSED, EXIT_STOPPED, EXIT_USAGE, run } from "../src/index.js";
 import { pathFor } from "../src/results.js";
 import { VERSION } from "../src/version.js";
-import { Api, type Refusal } from "./api.js";
+import { Api, type Job, type Refusal } from "./api.js";
 import { FIRST, holdToSchema, SCHEMA } from "./schema.js";
 
 const KEY = "nvt_live_eu_topsecret";
@@ -938,6 +938,18 @@ describe("options and facts", () => {
     for (const wrong of ["", "a.pdf/x/"])
       expect((await cli([..."jobs wait job_4 --max-wait 0 --out".split(" "), wrong])).exit).toBe(EXIT_USAGE);
     expect((await cli("jobs wait job_4 --max-wait 0 --out a.pdf")).err).toContain("a.pdf exists");
+  });
+
+  it("never says that it is done without the result, also when the job does not list it", async () => {
+    await put(["a.docx", "b.docx", "c.docx"]);
+    await cli("convert a.docx b.docx c.docx --to pdf --no-wait --concurrency 1");
+    const told = [{ outputs: [] }, { label: "text" }, { label: undefined }];
+    for (const [at, wrong] of told.entries()) {
+      const job = api.jobs.get(`job_${at + 1}`) as Job;
+      Object.assign(job, "outputs" in wrong ? wrong : { outputs: [{ ...job.outputs[0], ...wrong }] });
+      expect((await cli(`jobs wait job_${at + 1} --out ./`)).out).toBe(`${"abc"[at]}.pdf\n`);
+      expect((await cli(`jobs wait job_${at + 1} --out -`)).out).toBe(`job_${at + 1} ${"abc"[at]}.pdf`);
+    }
   });
 
   it("runs a tool that is newer than itself, and one with a file beside the main one", async () => {

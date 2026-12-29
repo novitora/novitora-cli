@@ -102,8 +102,11 @@ export const pathFor = ({ file, folder, name: own, tool, isTaken }: Place, name:
 };
 
 /** What the job was asked for, without the extra files that have a label. */
-const isMain = ({ label }: FileObject): boolean => label === null;
+const isMain = ({ label }: FileObject): boolean => !label;
 const mainOf = (job: Job): FileObject[] => job.outputs.filter(isMain);
+/** A job can say that there is a result and not show it among its files. Nobody may hear "done" then, without a file. */
+const hasResult = (job: Job): boolean =>
+  mainOf(job).length > 0 || Boolean(job.download_url) || job.output_count > job.outputs.length;
 
 /** Every file of a job, also when the job itself lists only the first of them. */
 const outputsOf = async (client: Novitora, job: Job, signal: AbortSignal): Promise<FileObject[]> => {
@@ -213,9 +216,8 @@ export const pipeJob = async (
   signal: AbortSignal,
   tell: (text: string) => void,
 ): Promise<boolean> => {
-  const count = mainOf(job).length;
-  if (count === 0) return false;
-  if (count > 1) tell("The result is several files, so a ZIP goes into the pipe.");
+  if (!hasResult(job)) return false;
+  if (mainOf(job).length > 1) tell("The result is several files, so a ZIP goes into the pipe.");
   await sendOn(await client.download(job, { signal }), ends, signal);
   return true;
 };
@@ -245,9 +247,7 @@ export const saveJob = async (
   };
   if (isMisnamed(job, place))
     throw new NovitoraError("The result is several files. End --out with .zip, or with / and add --each.");
-  if (!place.each) {
-    return mainOf(job).length === 0 ? [] : [await keep(await client.download(job, { signal }))];
-  }
+  if (!place.each) return hasResult(job) ? [await keep(await client.download(job, { signal }))] : [];
   const paths: string[] = [];
   for (const file of await outputsOf(client, job, signal)) {
     const path = pathFor(place, file.name);
