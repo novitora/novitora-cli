@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.5.0",
+  "commit": "474dc6759f7777e279e58d0c978ee17ef6cfd4c4",
+  "files": {
+    "novitora-1.5.0.tgz": "sha512-rkp+RWEvJHqZ2cwVDbTU/OGDh+31Ly5XRlTMbH0nERT+YZuzLsq99vu9282OPzBS6TfdBNAlkd7CmFiqAhtveQ=="
+  },
+  "pull_requests": {
+    "18": "our GitHub Action can keep results between runs, and --json tells the sizes"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-29T23:52:10Z",
+  "key": "novitora-2026-1"
+}
