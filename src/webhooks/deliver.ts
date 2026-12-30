@@ -4,7 +4,7 @@
 import { createHmac } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
-import { oneLine, quotable } from "../inputs.js";
+import { oneLine, plain, quotable } from "../inputs.js";
 import type { Event } from "./events.js";
 import { lookupNear } from "./near.js";
 
@@ -174,5 +174,5 @@ const pad = (value: number): string => String(value).padStart(2, "0");
 export const lineOf = (event: Event, { text }: Outcome): string => {
   const now = new Date();
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join(":");
-  return `${time}  ${event.type.padEnd(14)}  ${event.data.id}  ${text}\n`;
+  return `${oneLine(plain(`${time}  ${event.type.padEnd(14)}  ${event.data.id}  ${text}`))}\n`;
 };

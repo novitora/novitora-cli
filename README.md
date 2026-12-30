@@ -247,6 +247,10 @@ list instead, with an entry for each job:
 ]
 ```
 
+Put `--` before names that you did not write yourself: `novitora convert --to pdf -- "$name"`. Behind it nothing is
+read as a flag. Such a name is still whatever it says, a file of this machine, a link or the id of a job. So never let
+a stranger choose it, nor the options.
+
 When a job failed, `error` has a `code` and a `message`. `data` holds what a tool such as `file-info` found.
 `input_bytes` and `output_bytes` are the sizes of its files and of its results, or null when there is none or nobody knows.
 A wrong command answers in JSON too. The form of every answer is written down as a JSON Schema, in the file

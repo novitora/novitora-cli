@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import type { Novitora } from "@novitora/sdk/node";
 import type { Command } from "commander";
-import { oneLine, UsageError } from "../inputs.js";
+import { jsonOf, oneLine, plain, UsageError } from "../inputs.js";
 import { EXIT_FAILED, type Io, say } from "../run.js";
 import { type Access, apiOf, KEYS_PAGE, others } from "./access.js";
 import { type Around, openPage, signInWithBrowser } from "./browser.js";
@@ -178,9 +178,7 @@ const whoami = async (flags: { json?: boolean }, access: Access, { io, signal, c
     const { from, profile, kept } = access;
     const { type, name, scopes, caps } = caller;
     const team = { id: account.id, name: account.name, test: account.test };
-    io.stdout(
-      `${JSON.stringify({ from, profile, kept, team, caller: { type, name, scopes, caps }, credits }, null, 2)}\n`,
-    );
+    io.stdout(`${jsonOf({ from, profile, kept, team, caller: { type, name, scopes, caps }, credits })}\n`);
     return;
   }
   const facts = [
@@ -191,7 +189,7 @@ const whoami = async (flags: { json?: boolean }, access: Access, { io, signal, c
     ...caller.caps.map((cap) => ["Limit", capText(cap)]),
     ["Credits", credits.available === null ? "nothing can run out" : `${number(credits.available)} can be spent now`],
   ];
-  for (const [what, text] of facts) io.stdout(`${`${what}:`.padEnd(9)}${oneLine(text as string)}\n`);
+  for (const [what, text] of facts) io.stdout(`${`${what}:`.padEnd(9)}${oneLine(plain(text))}\n`);
 };
 
 /** Adds `login`, `logout` and `whoami`. */

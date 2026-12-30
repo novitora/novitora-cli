@@ -38,6 +38,7 @@ beforeEach(async () => {
     return entries.get(account) ?? null;
   };
   person = (page) => fetch(server.yes(page));
+  team = "Acme Ltd";
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -48,6 +49,7 @@ afterEach(async () => {
 /** The API names its sign-in server at its own address, and here both are one. */
 const send: Send = (address, form) => sendOnce(address.replace("https://api.test", server.address), form);
 const caps = [{ of: "app", period: "month", credits: 1000, spent: 13, resets_at: "2027-01-01T00:00:00Z" }];
+let team: string;
 /** The API takes what the sign-in server gave, and one key. */
 const guarded = async (address: string | URL | Request, init?: RequestInit): Promise<Response> => {
   const url = new URL(new Request(address, init).url);
@@ -65,7 +67,7 @@ const guarded = async (address: string | URL | Request, init?: RequestInit): Pro
   const caller = { type: isApp ? "app" : "key", name: "Novitora command line", scopes: ["read", "run"] };
   return Response.json({
     id: "acct_1",
-    name: "Acme Ltd",
+    name: team,
     test: false,
     credits: { available: 4210, held: 0 },
     caller: { ...caller, caps: isApp ? caps : [] },
@@ -149,6 +151,14 @@ describe("novitora login", () => {
     expect(who).toContain("Acme Ltd");
     expect(who).toContain("the profile default, a sign-in kept in the keychain");
     expect(who).toContain("987 of 1,000 credits a month left for this command");
+  });
+
+  it("prints the name of a team as text, whatever stands in it", async () => {
+    team = "Acme\u001b[2J\u009b\u202e\rLtd";
+    const said = [await cli("login"), await cli("whoami"), await cli("whoami --json"), await cli("logout")];
+    expect(said.map(({ exit }) => exit)).toEqual([EXIT_OK, EXIT_OK, EXIT_OK, EXIT_OK]);
+    for (const { out, err } of said) expect(out + err).not.toMatch(/[^\P{Cc}\n]|\u202e/u);
+    expect(JSON.parse(said[2]?.out ?? "").team.name).toBe(team);
   });
 
   it("takes the address that somebody copied from a browser on another computer", async () => {
