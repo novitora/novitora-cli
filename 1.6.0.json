@@ -1,0 +1,37 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.6.0",
+  "commit": "34572e6913a3d2a618e1b8e17d579620885f3c46",
+  "files": {
+    "novitora-1.6.0.tgz": "sha512-R8dCMuz2CrliTNa6QRMyF0YsW9q0wD05VHjp10c1aVUMamLytlDMrU4ltbxAvyowhBiSPGW6MXbm0uhXHvNkeA=="
+  },
+  "pull_requests": {
+    "20": "each release is built apart from the tools that hand it out",
+    "23": "a test no longer minds which file ends first",
+    "17": "novitora login: sign in with the browser, and keep it in the keychain"
+  },
+  "new_packages": [
+    "@napi-rs/keyring",
+    "@napi-rs/keyring-darwin-arm64",
+    "@napi-rs/keyring-darwin-x64",
+    "@napi-rs/keyring-freebsd-x64",
+    "@napi-rs/keyring-linux-arm-gnueabihf",
+    "@napi-rs/keyring-linux-arm64-gnu",
+    "@napi-rs/keyring-linux-arm64-musl",
+    "@napi-rs/keyring-linux-riscv64-gnu",
+    "@napi-rs/keyring-linux-x64-gnu",
+    "@napi-rs/keyring-linux-x64-musl",
+    "@napi-rs/keyring-win32-arm64-msvc",
+    "@napi-rs/keyring-win32-ia32-msvc",
+    "@napi-rs/keyring-win32-x64-msvc"
+  ],
+  "changed_workflows": [
+    ".github/workflows/actions.lock",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/security.yml"
+  ],
+  "signed_at": "2026-12-30T07:37:52Z",
+  "key": "novitora-2026-1"
+}
