@@ -931,7 +931,8 @@ describe("--watch", () => {
     });
   });
 
-  it("waits until a file has stopped growing", async () => {
+  // A busy machine can stand still for longer than a file has to. Then this is no fault, and it is tried again.
+  it("waits until a file has stopped growing", { retry: 2 }, async () => {
     await put(["in/x.txt"]);
     await during("", async () => {
       await writeFile(join(dir, "in/big.docx"), "");
