@@ -1,0 +1,14 @@
+{
+  "kind": "try",
+  "package": "novitora",
+  "version": "1.6.0",
+  "source": "npm",
+  "files": {
+    "novitora-1.6.0.tgz": "sha512-R8dCMuz2CrliTNa6QRMyF0YsW9q0wD05VHjp10c1aVUMamLytlDMrU4ltbxAvyowhBiSPGW6MXbm0uhXHvNkeA=="
+  },
+  "result": "red",
+  "says": "error: unknown option '--again'",
+  "started_at": "2026-12-30T08:41:48Z",
+  "seconds": 8,
+  "key": "novitora-2026-1"
+}
