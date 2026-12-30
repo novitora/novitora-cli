@@ -17,6 +17,18 @@ export class UsageError extends Error {}
 /** A name can hold characters that a terminal, or GitHub's log, takes for a command. */
 export const oneLine = (text: string): string => text.replace(/\p{Cc}/gu, " ");
 
+/** The same, and what turns the direction of reading. In a path of the user's own such a letter can be right. */
+const UNSEEN = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+
+/** A text of the API for the standard output. It may have several lines. */
+export const plain = (text: unknown): string => String(text).replace(UNSEEN, (one) => (one === "\n" ? one : " "));
+
+/** JSON for the standard output. What a terminal could take for a command is written as `\u009b`, which means the same. */
+export const jsonOf = (value: unknown): string =>
+  (JSON.stringify(value, null, 2) ?? "null").replace(UNSEEN, (one) =>
+    one === "\n" ? one : `\\u${one.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
 /**
  * A text from the command line, for a message. It can be a link that lacks its `https://`, and a link can have a secret
  * behind its `?`, or before its `@`. Of what looks like one, only the machine and the path are shown.

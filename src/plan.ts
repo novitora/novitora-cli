@@ -6,7 +6,7 @@ import { APIError, type components, NotFoundError, type Novitora } from "@novito
 import { Exclusion } from "./exclude.js";
 import { expandInputs, keyOf, pipedIn, quotable, type Source, sourceOf, UsageError } from "./inputs.js";
 import type { PipedFile } from "./pipe.js";
-import { bodyOf, freeEnd, type Name, outOf, type Place, pathFor, stemOf } from "./results.js";
+import { bodyOf, endOf, freeEnd, type Name, outOf, type Place, pathFor, stemOf } from "./results.js";
 
 export type Tool = components["schemas"]["Tool"];
 export type Fields = Record<string, unknown>;
@@ -302,7 +302,7 @@ export const planTasks = async (
     for (const one of tool.returns_files && !out.file && !out.pipe ? found : []) {
       if (!one.path || keyOf(dirname(one.path)) !== keyOf(folderOf(one))) continue;
       for (const keepsEnding of [true, false]) {
-        const name = { input: basename(one.path), keepsEnding, more: `-${tool.name}` };
+        const name = { input: basename(one.path), keepsEnding, more: endOf(tool.name, 1) };
         made.add(keyOf(join(folderOf(one), bodyOf(name, "*"))));
       }
     }

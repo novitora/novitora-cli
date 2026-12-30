@@ -14,7 +14,7 @@ import {
 } from "@novitora/sdk/node";
 import { Budget, type Hold, meansOf, mostOf, type Price } from "./cost.js";
 import { inLanes, jobsNamed, type Known, thoseMaybeHere } from "./earlier.js";
-import { infoOf, keyOf, oneLine, type Source, UsageError } from "./inputs.js";
+import { infoOf, jsonOf, keyOf, oneLine, plain, type Source, UsageError } from "./inputs.js";
 import { Door, type Patience, sleep } from "./patience.js";
 import type { Ends, PipedFile } from "./pipe.js";
 import {
@@ -153,7 +153,7 @@ export const blankResult = (inputs: string[] = []): Result => ({
 });
 
 /** A line about the work. */
-export const say = (io: Io, text: string): void => io.stderr(`novitora: ${oneLine(text)}\n`);
+export const say = (io: Io, text: string): void => io.stderr(`novitora: ${oneLine(plain(text))}\n`);
 
 /** Where a result is. Only `--json` shows a folder with a line break in its name as it is. */
 export const printPath = (io: Io, path: string): void => io.stdout(`${oneLine(path)}\n`);
@@ -617,7 +617,7 @@ class Run {
 
   /** What a tool found that makes no files. */
   private giveData(data: unknown): void {
-    if (!this.tool.returns_files && !this.printsList) this.context.io.stdout(`${JSON.stringify(data, null, 2)}\n`);
+    if (!this.tool.returns_files && !this.printsList) this.context.io.stdout(`${jsonOf(data)}\n`);
   }
 
   // --- What is done already
@@ -968,7 +968,7 @@ class Run {
         update(ended);
         // Nobody waits for its end, so all that it may cost counts.
         pay(ended, hold?.credits ?? 0);
-        if (!this.printsList) io.stdout(`${ended.id}\n`);
+        if (!this.printsList) io.stdout(`${oneLine(plain(ended.id))}\n`);
         this.countDone();
         return;
       }
@@ -1110,7 +1110,7 @@ class Run {
   end(): number {
     const { flags, context, kept, recorded, ends, unsent } = this;
     this.progress.stop();
-    if (this.printsList) context.io.stdout(`${JSON.stringify([...this.results.values()], null, 2)}\n`);
+    if (this.printsList) context.io.stdout(`${jsonOf([...this.results.values()])}\n`);
     if (recorded > 0) {
       const [is, it] = recorded === 1 ? ["is", "it"] : ["are", "them"];
       const where = flags.record === undefined ? "" : ` in ${flags.record}`;
