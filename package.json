@@ -36,7 +36,6 @@
   "files": [
     "dist",
     "!dist/**/*.map",
-    "npm-shrinkwrap.json",
     "output.schema.json",
     "README.md",
     "LICENSE",
@@ -46,26 +45,28 @@
     "node": ">=22.21"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && chmod +x dist/cli.js",
+    "build": "node scripts/build.mjs",
     "lint": "biome check .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p test/tsconfig.json",
     "test": "vitest run",
     "test:live": "npm run build && vitest run --config vitest.live.config.ts",
     "pack:check": "node scripts/pack-check.mjs",
     "headers:write": "node scripts/check-headers.mjs --write",
-    "notices:check": "node scripts/check-ownership-notices.mjs --verify-vendored notices/ownership-notice.json --repo-dir . --checks notices/surface-checks.json && node scripts/check-headers.mjs --check"
+    "notices:check": "node scripts/check-ownership-notices.mjs --verify-vendored notices/ownership-notice.json --repo-dir . --checks notices/surface-checks.json && node scripts/check-headers.mjs --check",
+    "release:check": "node --test \"scripts/release/*.test.mjs\" && node scripts/release/check-workflows.mjs"
   },
   "dependencies": {
-    "@novitora/sdk": "1.7.9",
-    "commander": "15.1.0",
-    "picomatch": "4.0.7",
-    "tinyglobby": "0.2.17"
+    "@novitora/sdk": "1.7.9"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@types/node": "^24.10.0",
     "@types/picomatch": "4.0.3",
     "ajv": "8.21.0",
+    "commander": "15.1.0",
+    "esbuild": "0.28.2",
+    "picomatch": "4.0.7",
+    "tinyglobby": "0.2.17",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   }
