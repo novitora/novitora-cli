@@ -64,6 +64,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node dist/cli.js --version
+      - name: The keychain of this system takes a sign-in
+        run: node scripts/check-keychain.mjs
 
   same:
     name: Same source, same file

@@ -7,15 +7,44 @@ Convert, compress, merge, split and edit files from the command line with the
 
 ## Start
 
-Make a key on your [API keys page](https://novitora.com/account/api-keys), then:
-
 ```sh
-export NOVITORA_API_KEY=nvt_live_eu_...
+npx novitora login
 npx novitora convert report.docx --to pdf
 ```
 
-This saves `report.pdf` next to `report.docx` and prints where it is. To keep the command on your machine, run
-`npm install --global novitora`. It needs Node.js 22.21 or later.
+`login` opens a page in your browser, and there you say yes. In a script, set `NOVITORA_API_KEY` instead, with a key
+from your [API keys page](https://novitora.com/account/api-keys).
+
+The second command saves `report.pdf` next to `report.docx` and prints where it is. To keep the command on your machine,
+run `npm install --global novitora`. It needs Node.js 22.21 or later.
+
+## Sign in
+
+```sh
+novitora login                      # in the browser
+novitora whoami                     # which key counts, from where, and what it may still spend
+novitora login --profile acme       # one more account; then add --profile acme, or set NOVITORA_PROFILE=acme
+novitora logout
+```
+
+**On a server** over SSH, open the page that `login` prints on your own computer. After your yes the browser ends on a
+page that cannot be reached. Copy its address and paste it into the terminal.
+
+**What it may do.** The command sees only the jobs that it started for you itself, never your other ones. It may spend
+up to 1,000 credits a month, until an administrator of your team changes that on the
+[API keys page](https://novitora.com/account/api-keys).
+
+**Where it is kept.** Your sign-in is locked with a key that lies in the keychain of macOS, Windows or your Linux
+desktop. Where there is no keychain, or with `--no-keychain`, it is kept in a file that only you can read, and `login`
+says so. The files are in `~/.config/novitora`, on Windows in `%APPDATA%\novitora`.
+
+**Which key counts.** First `NOVITORA_API_KEY`, then the profile that you name, then the plain sign-in.
+
+**Signing out** deletes everything here and ends the sign-in. What was handed out before can still work for up to 10
+minutes. To end it at once, disconnect "Novitora command line" on the API keys page.
+
+To keep an API key in the keychain, send it through a pipe, so that it stands in no file and in no command:
+`pass show novitora | novitora login --key-stdin`.
 
 ## Every tool
 
@@ -44,7 +73,7 @@ echo '{"to": "pdf", "file_name": "Letter"}' | novitora convert report.docx --opt
 
 Other programs on the machine can read a command while it runs, and the shell remembers it. So keep a password out of
 it: `read -rs PDF_PASSWORD && export PDF_PASSWORD` asks for it, and `--option-env` names that variable. Or send it
-through `--options -`. For the same reason the key has no flag, only the variable `NOVITORA_API_KEY`.
+through `--options -`. For the same reason the key has no flag.
 
 ## Files, folders and links
 
@@ -88,8 +117,9 @@ that job has ended: `novitora run compress-pdf job_7Kq2 --out small.pdf`.
 Run the same command again and it goes on where it stopped, whether you pressed Ctrl-C, the machine went down or the
 network did. Results that are here are not made again, and a job that had started is picked up. Nothing is paid twice.
 
-The same work means the same bytes, file name, tool, options and key; the folder does not matter. A job that had started
-is known for as long as its files are kept (24 hours), and a result that is still in its place for 90 days.
+The same work means the same bytes, file name, tool, options and key or sign-in; the folder does not matter. A job that
+had started is known for as long as its files are kept (24 hours), and a result that is still in its place for 90 days.
+After `novitora logout` the command no longer knows what it did before.
 
 - When a file or an option has changed, that is new work. Its old result is in the way, so add `--overwrite`. What has
   not changed is still not paid again, so a script can run the same command every night. Give `--out` a folder of its
@@ -261,9 +291,9 @@ own network.
 novitora doctor
 ```
 
-It looks at the version, the key, the credits, the proxy, the clock, the network and the folder, and says what to do
-about what is wrong. It shows no whole key, no link and no file name, so you can paste it into a mail to us. It names a
-newer version, and nothing is ever installed by itself.
+It looks at the version, the key or sign-in, the credits, the proxy, the clock, the network and the folder, and says
+what to do about what is wrong. It shows no whole key, no link and no file name, so you can paste it into a mail to us.
+It names a newer version, and nothing is ever installed by itself.
 
 ## The Tab key
 

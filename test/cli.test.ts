@@ -65,7 +65,14 @@ const cli = async (
       },
       isTerminal,
     },
-    env: { NOVITORA_API_KEY: KEY, NOVITORA_BASE_URL: "https://api.test", ...env },
+    // Never the folder of whoever runs the tests.
+    env: {
+      NOVITORA_API_KEY: KEY,
+      NOVITORA_BASE_URL: "https://api.test",
+      XDG_CONFIG_HOME: "/nowhere",
+      APPDATA: "/nowhere",
+      ...env,
+    },
     cwd: dir,
     ...(signal ? { signal } : {}),
   });

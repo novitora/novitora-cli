@@ -4,7 +4,7 @@
 
 ## Documentation and Key Files
 
-- [README.md](README.md): installation, commands, flags, where results go, exit codes, folders of thousands of files, webhooks on your own computer (`novitora listen`), and use in scripts
+- [README.md](README.md): installation, signing in, commands, flags, where results go, exit codes, folders of thousands of files, webhooks on your own computer (`novitora listen`), and use in scripts
 - [output.schema.json](output.schema.json): the form of everything that `--json` prints, as a JSON Schema
 - [AGENTS.md](AGENTS.md): repository rules, commands, code layout, and AI coding assistant guidance
 - [LICENSE](LICENSE): MIT License covering the client software and associated documentation files in this repository

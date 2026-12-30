@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { dirname } from "node:path";
+import { createInterface } from "node:readline";
 import { type ClientOptions, hasEnded, type Job, Novitora } from "@novitora/sdk/node";
 import { Argument, Command, CommanderError, InvalidArgumentError } from "commander";
 import { complete, SCRIPTS } from "./completion.js";
@@ -29,6 +30,10 @@ import {
   say,
   sayError,
 } from "./run.js";
+import { type Access, accessOf, hintFor, others } from "./sign-in/access.js";
+import { addSignInCommands, type SignInOptions } from "./sign-in/commands.js";
+import { systemKeychain } from "./sign-in/keychain.js";
+import { ProfileStore } from "./sign-in/store.js";
 import { VERSION } from "./version.js";
 import type { Pace } from "./watch.js";
 import { type ListenFlags, listen } from "./webhooks/listen.js";
@@ -42,6 +47,8 @@ export interface RunOptions {
   cwd?: string;
   /** Stops the work, as Ctrl-C does. */
   signal?: AbortSignal;
+  /** Another keychain, sign-in server and browser, for tests. */
+  signIn?: SignInOptions;
   /** Another pace for `--watch`, for tests. In milliseconds. */
   pace?: Pace;
   /** Milliseconds between two looks of `listen`, for tests. */
@@ -66,6 +73,18 @@ const seconds = (value: string): number => {
 };
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 
+/** What somebody types or pastes. With an editor of its own: a terminal cuts a long line off. */
+async function* readLines(signal: AbortSignal): AsyncGenerator<string> {
+  const reader = createInterface({ input: process.stdin, output: process.stderr, terminal: process.stdin.isTTY });
+  // The editor takes Ctrl-C for itself.
+  // On Windows `process.kill` would end this program at once, without a word.
+  reader.on("SIGINT", () => {
+    if (!process.emit("SIGINT", "SIGINT")) process.kill(process.pid, "SIGINT");
+  });
+  signal.addEventListener("abort", () => reader.close(), { once: true });
+  yield* reader;
+}
+
 const readStdin = async (): Promise<string> => {
   let text = "";
   process.stdin.setEncoding("utf8");
@@ -77,6 +96,7 @@ const processIo: Io = {
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),
   stdin: readStdin,
+  lines: readLines,
   width: () => (process.stderr.isTTY && process.env.TERM !== "dumb" ? process.stderr.columns || 80 : undefined),
   stdinBytes: () => process.stdin,
   stdoutBytes: (bytes) =>
@@ -95,7 +115,7 @@ const processIo: Io = {
 
 const EXAMPLES = `
 Examples:
-  $ export NOVITORA_API_KEY=nvt_live_eu_...
+  $ novitora login
   $ novitora convert report.docx --to pdf
   $ novitora convert "docs/*.docx" --to pdf --out build/pdf
   $ novitora run compress-image photos --out small
@@ -114,6 +134,8 @@ Something does not work? \`novitora doctor\` looks at the key, the network and t
 Exit codes: 0 done, 1 a file failed, 2 wrong command line, 3 key, credits or a limit, 4 not ready within --max-wait,
 130 stopped.
 
+A script takes its key from the variable NOVITORA_API_KEY, which comes before any sign-in.
+
 Docs: https://novitora.com/docs/api/cli`;
 
 /** What the command line has said so far, for the case that it fails. */
@@ -128,6 +150,7 @@ const buildProgram = (
   pipe: PipedFile,
   heard: Heard,
   done: (code: number) => void,
+  used: (access: Access) => void,
 ): Command => {
   const env = run.env ?? process.env;
   const cwd = run.cwd ?? process.cwd();
@@ -137,6 +160,7 @@ const buildProgram = (
     .name("novitora")
     .description("Convert, compress, merge, split and edit files with the Novitora API.")
     .version(VERSION, "-v, --version")
+    .option("--profile <name>", "use the sign-in that `novitora login --profile <name>` made")
     .showHelpAfterError("Add --help to see how it is used.")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
@@ -145,29 +169,54 @@ const buildProgram = (
       heard.command = [one.name()];
     });
 
-  const contextFor = (needsKey = true): Context => {
-    // Never as an option: everybody on the machine can read the command line of a running program.
-    const apiKey = env.NOVITORA_API_KEY?.trim();
-    if (needsKey && !apiKey) {
+  const slow = () => say(io, "waiting for the keychain. Does it ask you to unlock it?");
+  const store = new ProfileStore(env, run.signIn?.keychain ?? systemKeychain(slow));
+  const named = (): string | undefined => program.opts<{ profile?: string }>().profile;
+  const access = async (): Promise<Access> => {
+    const found = await accessOf(env, named(), store, run.signIn?.send);
+    if (!found) {
       throw new UsageError(
-        "There is no API key: set NOVITORA_API_KEY. Make a key at https://novitora.com/account/api-keys.",
+        `Nobody is signed in. Sign in with: novitora login${await others(store)}. ` +
+          "A script sets NOVITORA_API_KEY, with a key from https://novitora.com/account/api-keys.",
       );
     }
+    if (found.from === "NOVITORA_API_KEY" && named() !== undefined)
+      say(io, `NOVITORA_API_KEY is set and comes first, so the profile ${named()} is not used.`);
+    used(found);
+    return found;
+  };
+  const clientFor = (apiKey: ClientOptions["apiKey"]): Novitora => {
     try {
-      const client = new Novitora({
-        apiKey: apiKey || null,
+      return new Novitora({
+        apiKey: apiKey ?? null,
         ...(env.NOVITORA_BASE_URL ? { baseURL: env.NOVITORA_BASE_URL } : {}),
         // NOVITORA_USER_AGENT: a program that runs this one, such as our GitHub Action, puts its name first.
         userAgent: [env.NOVITORA_USER_AGENT, `novitora-cli/${VERSION}`].filter(Boolean).join(" "),
         ...run.client,
       });
-      const { restore, nothingFound } = run;
-      const pace = run.pace ? { pace: run.pace } : {};
-      return { client, apiKey: apiKey ?? "", io, env, cwd, signal, pipe, restore, nothingFound, ...pace };
     } catch (error) {
       // A key or an address that cannot be right. The library calls the address by its own name.
       throw new UsageError((error as Error).message.replace(/^baseURL\b/, "NOVITORA_BASE_URL"));
     }
+  };
+  const contextFor = async (needsKey = true): Promise<Context> => {
+    // The key is never an option: everybody on the machine can read the command line of a running program.
+    const found = needsKey ? await access() : undefined;
+    const client = clientFor(found?.apiKey);
+    const hint = (error: unknown) => hintFor(found, error);
+    return {
+      client,
+      workSecret: found?.workSecret ?? "",
+      hint,
+      io,
+      env,
+      cwd,
+      signal,
+      pipe,
+      restore: run.restore,
+      nothingFound: run.nothingFound,
+      ...(run.pace ? { pace: run.pace } : {}),
+    };
   };
   const print = (value: unknown) => io.stdout(`${jsonOf(value)}\n`);
   const show = (text: string) => io.stdout(plain(text));
@@ -205,13 +254,15 @@ const buildProgram = (
     .argument("<tool>", "such as compress-pdf")
     .argument("[files...]", 'such as report.pdf, photos/ or "docs/*.docx"; - reads the standard input')
     .action(async (tool: string, files: string[], flags: RunFlags) =>
-      done(await runTool(tool, files, flags, contextFor())),
+      done(await runTool(tool, files, flags, await contextFor())),
     );
 
   withRunOptions(program.command("convert"))
     .description("Turn files into another format. Short for `novitora run convert`.")
     .argument("[files...]", 'such as report.docx, letters/ or "docs/*.docx"; - reads the standard input')
-    .action(async (files: string[], flags: RunFlags) => done(await runTool("convert", files, flags, contextFor())));
+    .action(async (files: string[], flags: RunFlags) =>
+      done(await runTool("convert", files, flags, await contextFor())),
+    );
 
   program
     .command("tools")
@@ -221,7 +272,7 @@ const buildProgram = (
     .option("-t, --to <format>", "for convert: only what fits this new format")
     .option("--json", "print as JSON")
     .action(async (name: string | undefined, flags: { from?: string; to?: string; json?: boolean }) => {
-      const { client } = contextFor(false);
+      const { client } = await contextFor(false);
       if (!name) {
         const all = [];
         for await (const one of client.tools.list({}, { signal })) all.push(one);
@@ -260,7 +311,7 @@ const buildProgram = (
     .option("-t, --to <format>", "only what can become this format")
     .option("--json", "print as JSON")
     .action(async (flags: { from?: string; to?: string; json?: boolean }) => {
-      const { client } = contextFor(false);
+      const { client } = await contextFor(false);
       const query = { ...(flags.from ? { from_format: flags.from } : {}), ...(flags.to ? { to: flags.to } : {}) };
       const found = [];
       for await (const one of client.formats.list(query, { signal })) found.push(one);
@@ -289,7 +340,8 @@ const buildProgram = (
     .action(async (flags: { status?: string; tool?: string; reference?: string; limit: number; json?: boolean }) => {
       const { json, limit, ...query } = flags;
       const found: Job[] = [];
-      for await (const one of contextFor().client.jobs.list({ ...query, limit: Math.min(limit, 100) }, { signal })) {
+      const { client } = await contextFor();
+      for await (const one of client.jobs.list({ ...query, limit: Math.min(limit, 100) }, { signal })) {
         found.push(one as Job);
         if (found.length >= limit) break;
       }
@@ -302,7 +354,7 @@ const buildProgram = (
     .argument("<id>")
     .option("--json", "print as JSON, which it does in any case")
     .action(async (id: string) => {
-      const job = await contextFor().client.jobs.get(id, {}, { signal });
+      const job = await (await contextFor()).client.jobs.get(id, {}, { signal });
       print(job);
       if (job.status === "failed") done(EXIT_FAILED);
     });
@@ -319,7 +371,7 @@ const buildProgram = (
     .option("--max-wait <seconds>", "stop waiting after this long; the job goes on", seconds)
     .option("--json", "print one JSON list instead of paths")
     .action(async (id: string, flags: WaitFlags) => {
-      const context = contextFor();
+      const context = await contextFor();
       const out = await outOf(flags, cwd);
       if (out.pipe && flags.json)
         throw new UsageError("--json and --out - both write to the standard output. Take one of them.");
@@ -364,7 +416,7 @@ const buildProgram = (
     .argument("<id>")
     .option("--json", "print the job as JSON")
     .action(async (id: string, flags: { json?: boolean }) => {
-      const job = await contextFor().client.jobs.cancel(id, { signal });
+      const job = await (await contextFor()).client.jobs.cancel(id, { signal });
       if (flags.json) return print(job);
       showLine(job.status);
     });
@@ -374,7 +426,7 @@ const buildProgram = (
     .argument("<id>")
     .option("--json", "print as JSON")
     .action(async (id: string, flags: { json?: boolean }) => {
-      await contextFor().client.jobs.delete(id, { signal });
+      await (await contextFor()).client.jobs.delete(id, { signal });
       if (flags.json) return print({ id, deleted: true });
       io.stdout("deleted\n");
     });
@@ -386,7 +438,7 @@ const buildProgram = (
     .option("--events <types>", "only these, such as job.failed,batch.finished; repeat it for more", collect)
     .option("--since <time>", "also what ended before now, such as 30m, 1h or 2d")
     .action(async (flags: ListenFlags) => {
-      await listen(flags, contextFor(), run.lookEvery);
+      await listen(flags, await contextFor(), run.lookEvery);
     });
   program
     .command("trigger")
@@ -405,14 +457,20 @@ const buildProgram = (
     .command("account")
     .description("Show credits and limits as JSON.")
     .option("--json", "print as JSON, which it does in any case")
-    .action(async () => print(await contextFor().client.account.get({ signal })));
+    .action(async () => print(await (await contextFor()).client.account.get({ signal })));
 
   program
     .command("doctor")
     .description("Look at the version, the key, the network and the folder, and say what to do. Shows no key.")
     .option("--json", "print as JSON")
     .action(async (flags: { json?: boolean }) => {
-      const report = await examine({ env, cwd, signal, ...(run.client ? { client: run.client } : {}) });
+      const report = await examine({
+        env,
+        cwd,
+        signal,
+        access: () => accessOf(env, named(), store, run.signIn?.send),
+        ...(run.client ? { client: run.client } : {}),
+      });
       if (flags.json) print(report);
       else show(linesOf(report));
       const failed = report.checks.filter(({ status }) => status === "fail").map(({ name }) => name);
@@ -428,6 +486,8 @@ const buildProgram = (
       io.stdout(SCRIPTS[shell] as string);
     });
 
+  const signIn = { io, env, signal, store, options: run.signIn ?? {}, named, clientFor, done };
+  addSignInCommands(program, signIn, access);
   return program;
 };
 
@@ -457,13 +517,26 @@ const offer = async (argv: string[], program: Command, options: RunOptions, io: 
 
 /** Runs the command line and gives its exit code; it never ends the process itself. */
 export const run = async (argv: string[], options: RunOptions = {}): Promise<number> => {
-  const io: Io = { ...processIo, ...options.io };
+  // Where a caller hands the text over, nobody types.
+  const { stdout } = processIo.isTerminal;
+  const isTerminal = options.io?.stdin ? { stdin: false, stdout } : processIo.isTerminal;
+  const io: Io = { ...processIo, isTerminal, ...options.io };
   const pipe = new PipedFile(io);
   const heard: Heard = { command: [] };
   let code: number = EXIT_OK;
-  const program = buildProgram(options, io, pipe, heard, (one) => {
-    code = one;
-  });
+  let access: Access | undefined;
+  const program = buildProgram(
+    options,
+    io,
+    pipe,
+    heard,
+    (one) => {
+      code = one;
+    },
+    (one) => {
+      access = one;
+    },
+  );
   /** The answer to a line that has failed as a whole, for whoever asked for JSON. */
   const tellJson = (error: NonNullable<Result["error"]>) => {
     if (!wantsJson(argv)) return;
@@ -493,6 +566,8 @@ export const run = async (argv: string[], options: RunOptions = {}): Promise<num
       return EXIT_USAGE;
     }
     sayError(io, "", told);
+    const hint = hintFor(access, error);
+    if (hint) say(io, hint);
     return exitOf(error);
   } finally {
     await pipe.remove();

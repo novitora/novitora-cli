@@ -121,7 +121,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     )?.[1];
     return { name, version, license: entry?.license, integrity: entry?.integrity };
   };
-  const needs = Object.keys(manifest.dependencies ?? {}).map((name) =>
+  // An optional one is machine code for some system, and names a package for each system in turn.
+  const optional = Object.keys(manifest.optionalDependencies ?? {}).flatMap((name) => [
+    name,
+    ...Object.keys(lock[`node_modules/${name}`].optionalDependencies ?? {}),
+  ]);
+  const needs = [...Object.keys(manifest.dependencies ?? {}), ...optional].map((name) =>
     locked({ name, version: lock[`node_modules/${name}`].version }),
   );
   const inside = partsInside(licensesIn(folder));
