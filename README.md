@@ -295,6 +295,9 @@ It looks at the version, the key or sign-in, the credits, the proxy, the clock, 
 what to do about what is wrong. It shows no whole key, no link and no file name, so you can paste it into a mail to us.
 It names a newer version, and nothing is ever installed by itself.
 
+`NOVITORA_LOG=debug` in front of any command shows each request as it happens, with its time, its status and every try, on
+the standard error output. It has no key, no link and no file name either.
+
 ## The Tab key
 
 It completes commands, tools, options and formats. Put the line for your shell into its start file:

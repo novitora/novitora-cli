@@ -3,7 +3,7 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
-import { type ClientOptions, hasEnded, type Job, Novitora } from "@novitora/sdk/node";
+import { type ClientOptions, hasEnded, type Job, Novitora, type NovitoraEvent } from "@novitora/sdk/node";
 import { Argument, Command, CommanderError, InvalidArgumentError } from "commander";
 import { complete, SCRIPTS } from "./completion.js";
 import { examine, linesOf } from "./doctor.js";
@@ -186,10 +186,11 @@ const buildProgram = (
     used(found);
     return found;
   };
-  const clientFor = (apiKey: ClientOptions["apiKey"]): Novitora => {
+  const clientFor = (apiKey: ClientOptions["apiKey"], onEvent?: (event: NovitoraEvent) => void): Novitora => {
     try {
       return new Novitora({
         apiKey: apiKey ?? null,
+        onEvent,
         ...(env.NOVITORA_BASE_URL ? { baseURL: env.NOVITORA_BASE_URL } : {}),
         // NOVITORA_USER_AGENT: a program that runs this one, such as our GitHub Action, puts its name first.
         userAgent: [env.NOVITORA_USER_AGENT, `novitora-cli/${VERSION}`].filter(Boolean).join(" "),
@@ -204,10 +205,9 @@ const buildProgram = (
   const contextFor = async (needsKey = true): Promise<Context> => {
     // The key is never an option: everybody on the machine can read the command line of a running program.
     const found = needsKey ? await access() : undefined;
-    const client = clientFor(found?.apiKey);
     const hint = (error: unknown) => hintFor(found, error);
-    return {
-      client,
+    const context: Context = {
+      client: clientFor(found?.apiKey, (event) => context.hear?.(event)),
       workSecret: found?.workSecret ?? "",
       hint,
       io,
@@ -219,6 +219,7 @@ const buildProgram = (
       nothingFound: run.nothingFound,
       ...(run.pace ? { pace: run.pace } : {}),
     };
+    return context;
   };
   const print = (value: unknown) => io.stdout(`${jsonOf(value)}\n`);
   const show = (text: string) => io.stdout(plain(text));
