@@ -81,6 +81,8 @@ patterns.
   Only what is named is followed: in a workflow, a pull request can bring a link to any file of the machine.
 - **No name steers a terminal or GitHub's log:** what is printed, and the name of a result, is one line without control
   characters (`oneLine`). A text of the API goes through `plain()`, JSON through `jsonOf()`.
+- **What a request tells** stands in the README, word for word. The library makes it; `NOVITORA_TELEMETRY=0` becomes its
+  option `telemetry: false` in every client that is made here (`src/telemetry.ts`). Nothing is sent only for that.
 - **Newer than this version:** the API says what a tool takes. Never add a list of tools, options or formats.
 - **An event of `listen` is the one that our server sends** (`src/webhooks/`): the same bytes, headers, id and time limit.
   `test/webhook-pairs.json` holds real pairs. Its times come from the API, never from this computer's clock, and each

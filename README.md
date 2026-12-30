@@ -308,6 +308,22 @@ It completes commands, tools, options and formats. Put the line for your shell i
 
 With the bash of macOS use `eval "$(novitora completion bash)"`. The names come from the API and are kept for a day.
 
+## What a request tells us
+
+The command calls Novitora only while it works for you. With a request it says:
+
+- **Who asks:** the command, the library in it and their versions, the version of Node.js, the system and the processor,
+  as in `User-Agent: novitora-cli/1.7.0 novitora-node/1.9.0 (Node.js/24.4.0; linux x64)`, and from the second try on
+  which one it is, in `Novitora-Attempt`.
+- **How the calls before it ended, in the same run:** for a start, an upload, a wait or a download, and for any other
+  call without an answer, whether it went well, was refused, ran out of time, broke off, came damaged or was stopped,
+  after how many milliseconds, and the id of our answer. It stands in one header:
+  `Novitora-Last-Call: start;end=ok;ms=412;id=req_5tK2vN8qLwYb, download;end=broken;ms=5310`.
+
+So we see when a version fails for its users, also where the request did not reach us. No file name, address, text or
+key is in it. It goes to the API alone, not to the addresses of uploads and results. `NOVITORA_TELEMETRY=0` switches the
+second part off.
+
 ## All flags of `run` and `convert`
 
 | Flag                               |                                                                     |

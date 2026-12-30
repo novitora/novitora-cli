@@ -34,6 +34,7 @@ import { type Access, accessOf, hintFor, others } from "./sign-in/access.js";
 import { addSignInCommands, type SignInOptions } from "./sign-in/commands.js";
 import { systemKeychain } from "./sign-in/keychain.js";
 import { ProfileStore } from "./sign-in/store.js";
+import { wantsTelemetry } from "./telemetry.js";
 import { VERSION } from "./version.js";
 import type { Pace } from "./watch.js";
 import { type ListenFlags, listen } from "./webhooks/listen.js";
@@ -192,6 +193,7 @@ const buildProgram = (
         ...(env.NOVITORA_BASE_URL ? { baseURL: env.NOVITORA_BASE_URL } : {}),
         // NOVITORA_USER_AGENT: a program that runs this one, such as our GitHub Action, puts its name first.
         userAgent: [env.NOVITORA_USER_AGENT, `novitora-cli/${VERSION}`].filter(Boolean).join(" "),
+        telemetry: wantsTelemetry(env),
         ...run.client,
       });
     } catch (error) {
@@ -510,8 +512,13 @@ const LISTS = ["run", "convert", "jobs wait"];
 /** What the Tab key offers. It asks without the key, and says nothing when something is wrong. */
 const offer = async (argv: string[], program: Command, options: RunOptions, io: Io): Promise<void> => {
   const env = options.env ?? process.env;
-  const address = env.NOVITORA_BASE_URL ? { baseURL: env.NOVITORA_BASE_URL } : {};
-  const client = new Novitora({ apiKey: null, ...address, userAgent: `novitora-cli/${VERSION}`, ...options.client });
+  const client = new Novitora({
+    apiKey: null,
+    ...(env.NOVITORA_BASE_URL ? { baseURL: env.NOVITORA_BASE_URL } : {}),
+    userAgent: `novitora-cli/${VERSION}`,
+    telemetry: wantsTelemetry(env),
+    ...options.client,
+  });
   io.stdout(await complete(program, argv, client, env, options.signal ?? new AbortController().signal));
 };
 
