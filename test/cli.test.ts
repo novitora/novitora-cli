@@ -110,6 +110,27 @@ describe("a file and its result", () => {
     expect(download?.headers.get("authorization")).toBeNull();
   });
 
+  it("says how the calls before ended, unless NOVITORA_TELEMETRY switches it off", async () => {
+    await put(["a.docx", "b.docx"]);
+    const told = async (telemetry?: string) => {
+      const before = api.requests.length;
+      const starts = api.starts.length;
+      const line = "convert a.docx b.docx --to pdf --again --overwrite -c 1";
+      expect((await cli(line, { env: { NOVITORA_TELEMETRY: telemetry } })).exit).toBe(EXIT_OK);
+      expect(api.starts.length).toBe(starts + 2);
+      return api.requests.slice(before).flatMap(({ url, headers }) => {
+        const calls = headers.get("novitora-last-call");
+        // No other address hears of it.
+        if (url.host !== "api.test") expect(calls).toBeNull();
+        return calls?.replace(/ms=\d+/g, "ms=_") ?? [];
+      });
+    };
+    const calls = await told();
+    expect(calls.join(", ")).toMatch(/start;end=ok;ms=_.*download;end=ok;ms=_/);
+    expect(calls.join(", ")).not.toMatch(/docx|pdf|secret|nvt/);
+    for (const off of ["0", "false", " OFF "]) expect(await told(off)).toEqual([]);
+  });
+
   it("never puts a result in the place of its file, unless that is asked for", async () => {
     await put(["IMG.JPG", "photo.png"]);
     const { out } = await cli("run compress-image IMG.JPG photo.png");

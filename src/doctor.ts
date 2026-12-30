@@ -11,6 +11,7 @@ import { APIError, APITimeoutError, type FileObject, Novitora, NovitoraError } f
 import { UsageError } from "./inputs.js";
 import type { Access } from "./sign-in/access.js";
 import { SignInError } from "./sign-in/errors.js";
+import { wantsTelemetry } from "./telemetry.js";
 import { VERSION } from "./version.js";
 
 /** One line of `novitora doctor`. */
@@ -414,7 +415,7 @@ export interface DoctorContext {
 
 /** Looks at everything at the same time, and waits for nothing longer than ten seconds, but for a locked keychain. */
 export const examine = async ({ env, cwd, signal, access, client: more }: DoctorContext): Promise<Report> => {
-  const options = { userAgent: `novitora-cli/${VERSION}`, ...more };
+  const options = { userAgent: `novitora-cli/${VERSION}`, telemetry: wantsTelemetry(env), ...more };
   const asker = new Novitora({ apiKey: null, baseURL: OURS, ...options });
   let base: string | undefined;
   try {
