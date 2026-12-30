@@ -39,6 +39,7 @@ const TRUSTED_COMMANDS = [
   /^scripts\/(?:publish-npm|report-spec-drift)\.sh(?: "out\/(?:[\w.-]|\$\{VERSION\})+")?$/,
   /^scripts\/release\/take-packages\.sh$/,
   /^python3 scripts\/verify_pypi\.py(?: --before)? "\$VERSION"$/,
+  /^node scripts\/programs\/image\.mjs push "\$VERSION" out$/,
 ];
 
 const WORKFLOW_KEYS = "name run-name on permissions concurrency env defaults jobs";
@@ -266,7 +267,7 @@ export function check(root = ".", { except = [] } = {}) {
     .map((one) => `scripts/${one.replaceAll("\\", "/")}`)
     .filter((one) => /\.(?:mjs|py|sh)$/.test(one) && !/check-workflows/.test(one));
   const handsOver =
-    /(?:publish-npm|report-spec-drift|check-npm-version|release-on-github|take-packages|verify_pypi)\.\w+$/;
+    /(?:publish-npm|report-spec-drift|check-npm-version|release-on-github|take-packages|verify_pypi|programs\/image)\.\w+$/;
   wrong.push(...scripts.flatMap((one) => checkScript(one, read(one), { handsOver: handsOver.test(one) })));
   if (existsSync(join(root, "package.json"))) {
     for (const [name, command] of Object.entries(JSON.parse(read("package.json")).scripts ?? {})) {

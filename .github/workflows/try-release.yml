@@ -1,0 +1,228 @@
+name: Try a release
+
+# A released version, installed as somebody does who has no Node.js: with the commands of the documentation, on a fresh Linux, macOS
+# and Windows. "files" is what hangs on the release. "all" adds Homebrew and the container, once everybody may have the version.
+run-name: Try ${{ inputs.version }} (${{ inputs.ways }})
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A released version, such as 1.2.0
+        required: true
+        type: string
+      ways:
+        type: choice
+        options: [files, all]
+        default: files
+
+permissions:
+  contents: read
+
+concurrency:
+  group: try-release-${{ inputs.version }}-${{ inputs.ways }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  FROM: https://github.com/novitora/novitora-cli/releases/download/v${{ inputs.version }}
+
+jobs:
+  linux:
+    name: ${{ matrix.program }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - program: linux-x64
+            machine: ubuntu-latest
+            fresh: "debian:trixie-slim"
+          - program: linux-arm64
+            machine: ubuntu-24.04-arm
+            fresh: "debian:trixie-slim"
+          - program: alpine-x64
+            machine: ubuntu-latest
+            fresh: "alpine:3"
+          - program: alpine-arm64
+            machine: ubuntu-24.04-arm
+            fresh: "alpine:3"
+    env:
+      FILE: novitora-${{ matrix.program }}.tar.gz
+      FRESH: ${{ matrix.fresh }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - name: Our signature holds
+        run: scripts/programs/download.sh "$VERSION" signed "$FILE"
+      - name: Installed with the commands of the documentation, where there is no Node.js
+        run: |
+          mkdir installed
+          docker run --rm --env FILE --env FROM --volume "$PWD/installed:/usr/local/bin" --volume "$PWD/signed:/signed:ro" --workdir /tmp "$FRESH" sh -euc '
+            if command -v node; then exit 1; fi
+            if command -v apk; then apk add --no-cache curl libstdc++
+            else apt-get update -qq && apt-get install -yqq curl ca-certificates; fi >/dev/null
+            curl -fsSLO "$FROM/$FILE"
+            curl -fsSLO "$FROM/SHA256SUMS"
+            grep "$FILE" SHA256SUMS | sha256sum -c -
+            cmp "$FILE" "/signed/$FILE"
+            tar -xzf "$FILE" -C /usr/local/bin novitora
+            novitora --version
+            # One changed byte has to be noticed.
+            printf x >> "$FILE"
+            if grep "$FILE" SHA256SUMS | sha256sum -c -; then exit 1; fi'
+      - name: It starts in time, converts a file and keeps a key
+        env:
+          PROGRAM: ${{ matrix.program }}
+        run: |
+          case $PROGRAM in
+            alpine*) docker run --rm --network none --env VERSION --volume "$PWD:/work:ro" --workdir /work node:26-alpine \
+              node scripts/programs/try.mjs installed/novitora ;;
+            *) node scripts/programs/try.mjs installed/novitora ;;
+          esac
+
+  macos:
+    name: macos-arm64
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      FILE: novitora-macos-arm64.tar.gz
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - name: Our signature holds
+        run: OPENSSL=$(brew --prefix openssl@3)/bin/openssl scripts/programs/download.sh "$VERSION" signed "$FILE"
+      - name: Installed with the commands of the documentation
+        run: |
+          mkdir installed && cd installed
+          curl -fsSLO "$FROM/$FILE"
+          curl -fsSLO "$FROM/SHA256SUMS"
+          grep "$FILE" SHA256SUMS | shasum -a 256 -c -
+          cmp "$FILE" "../signed/$FILE"
+          tar -xzf "$FILE" novitora
+          codesign --verify --strict --verbose=2 --check-notarization -R=notarized novitora
+          codesign --display --verbose=2 novitora 2>&1 | grep -E 'Authority|TeamIdentifier|flags'
+          cp "$FILE" changed.tar.gz && printf x >> "$FILE"
+          if grep "$FILE" SHA256SUMS | shasum -a 256 -c -; then exit 1; fi
+          mv changed.tar.gz "$FILE"
+      # A browser marks what it downloads, and macOS then asks Apple. The mark is on the archive, and unpacking hands it on.
+      - name: It starts without a question after a browser has downloaded it, and an unsigned one does not
+        run: |
+          sudo spctl --global-enable || sudo spctl --master-enable
+          spctl --status
+          mark="0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)"
+          mkdir unsigned && cp installed/novitora unsigned/novitora
+          codesign --force --sign - --options runtime --entitlements scripts/programs/macos.plist unsigned/novitora
+          tar -czf unsigned/unsigned.tar.gz -C unsigned novitora
+          start() { perl -e 'alarm shift; exec @ARGV' 60 "$1" --version; }
+          for one in "installed/$FILE" unsigned/unsigned.tar.gz; do
+            folder=$PWD/opened/$(basename "$one" .tar.gz)
+            mkdir -p "$folder" && cp "$one" "$folder/" && cd "$folder"
+            xattr -w com.apple.quarantine "$mark" "$(basename "$one")"
+            open -W -g -a "Archive Utility" "$(basename "$one")" || true
+            [ -e novitora ] || find . -name novitora
+            cd - >/dev/null
+          done
+          good=$(find opened -path '*macos-arm64*' -name novitora -type f | head -1)
+          bad=$(find opened -path '*unsigned*' -name novitora -type f | head -1)
+          xattr -p com.apple.quarantine "$good"
+          xattr -p com.apple.quarantine "$bad"
+          [ "$(start "$good")" = "$VERSION" ]
+          if start "$bad"; then echo "::error::macOS starts an unsigned program too, so this proves nothing"; exit 1; fi
+      - name: It starts in time, converts a file and keeps a key
+        run: node scripts/programs/try.mjs installed/novitora --keychain
+
+  windows:
+    name: windows-x64
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      FILE: novitora-windows-x64.zip
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - name: Our signature holds
+        shell: bash
+        run: scripts/programs/download.sh "$VERSION" signed "$FILE"
+      # Windows PowerShell, because that is what every Windows has.
+      - name: Installed with the commands of the documentation
+        shell: powershell
+        run: |
+          mkdir installed; cd installed
+          curl.exe -fsSLO "$env:FROM/$env:FILE"
+          curl.exe -fsSLO "$env:FROM/SHA256SUMS"
+          $sum = (Get-FileHash $env:FILE).Hash
+          if (-not (Select-String -Quiet "$sum  $env:FILE" SHA256SUMS)) { throw "not our file" }
+          if ((Get-FileHash $env:FILE).Hash -ne (Get-FileHash "../signed/$env:FILE").Hash) { throw "not the file that we signed" }
+          Expand-Archive $env:FILE .
+          .\novitora.exe --version
+          Add-Content $env:FILE "x"
+          $sum = (Get-FileHash $env:FILE).Hash
+          if (Select-String -Quiet "$sum  $env:FILE" SHA256SUMS) { throw "a changed file was not noticed" }
+      - name: It starts in time, converts a file and keeps a key
+        run: node scripts/programs/try.mjs installed/novitora.exe --keychain
+
+  homebrew:
+    name: Homebrew on ${{ matrix.machine }}
+    if: ${{ inputs.ways == 'all' }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - name: Install
+        run: |
+          brew=$(command -v brew || echo /home/linuxbrew/.linuxbrew/bin/brew)
+          "$brew" install novitora/tap/novitora
+          "$brew" test novitora/tap/novitora
+          echo "INSTALLED=$("$brew" --prefix)/bin/novitora" >> "$GITHUB_ENV"
+      - env:
+          KEYCHAIN: ${{ runner.os == 'macOS' && '--keychain' || '' }}
+        run: node scripts/programs/try.mjs "$INSTALLED" $KEYCHAIN
+
+  container:
+    name: Container on ${{ matrix.machine }}
+    if: ${{ inputs.ways == 'all' }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - name: A program that starts the container for each call
+        run: |
+          docker pull ghcr.io/novitora/novitora
+          cat > novitora <<'END'
+          #!/bin/sh
+          exec docker run --rm --interactive --network host --user "$(id -u):$(id -g)" --env NOVITORA_API_KEY --env NOVITORA_BASE_URL \
+            --env XDG_CONFIG_HOME=/work/settings --volume "$PWD:/work" ghcr.io/novitora/novitora "$@"
+          END
+          chmod +x novitora
+      - run: node scripts/programs/try.mjs novitora --slow-start

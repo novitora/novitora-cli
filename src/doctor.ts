@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { ClientOptions } from "@novitora/sdk/node";
 import { APIError, APITimeoutError, type FileObject, Novitora, NovitoraError } from "@novitora/sdk/node";
 import { UsageError } from "./inputs.js";
+import { packed, updateOf } from "./packed.js";
 import type { Access } from "./sign-in/access.js";
 import { SignInError } from "./sign-in/errors.js";
 import { VERSION } from "./version.js";
@@ -333,7 +334,11 @@ const checkVersion = async (
     const newest = String((JSON.parse(await answer.text()) as { version?: unknown }).version);
     if (!/^\d+\.\d+\.\d+$/.test(newest)) throw new Error("This is no version.");
     if (isNewer(newest, VERSION))
-      return warn("version", `${VERSION}, and ${newest} is out`, `Install it with: ${installLine(cwd)}`);
+      return warn(
+        "version",
+        `${VERSION}, and ${newest} is out`,
+        packed() ? updateOf(process.execPath, env) : `Install it with: ${installLine(cwd)}`,
+      );
     return ok("version", `${VERSION}, the newest`);
   } catch {
     return warn("version", `${VERSION}. npm did not say whether there is a newer one`);
@@ -490,7 +495,10 @@ export const examine = async ({ env, cwd, signal, access, client: more }: Doctor
 
   const checks = [
     checkedVersion,
-    ok("node", process.version),
+    ok(
+      "node",
+      packed() ? `not needed, this program has all of it inside (Bun ${process.versions.bun})` : process.version,
+    ),
     ok("system", `${type()} ${release()}, ${process.arch}`),
     key,
     credits,
