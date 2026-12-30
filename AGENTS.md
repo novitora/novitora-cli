@@ -7,9 +7,9 @@ patterns.
 ## Commands
 
 - `npm ci --ignore-scripts`, then `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`,
-  `npm run pack:check`, `npm run notices:check`.
-- `node scripts/check-keychain.mjs` tries the real keychain of this system, after `npm run build`. CI does it on macOS
-  and Windows.
+  `npm run pack:check`, `npm run notices:check`, `npm run release:check`.
+- `node scripts/check-keychain.mjs` keeps a made-up key in the real keychain of this system, after `npm run build`. CI does
+  it on macOS and Windows.
 - `npm run test:live` builds the command and runs `test/live/` against `NOVITORA_BASE_URL` with `NOVITORA_API_KEY`. A
   test key is enough on production.
 
@@ -88,14 +88,22 @@ patterns.
 - **An event goes only to this computer and its own network** (`near.ts`), also when a name leads elsewhere later: it holds
   links that open without a key. No redirect is followed and no proxy used.
 - **The same on every system:** names are compared as macOS and Windows do (`keyOf`), and files come in one order.
-- `package-lock.json` is committed and used by `npm ci --ignore-scripts`; direct runtime dependencies are pinned to
-  exact versions in `package.json`. `scripts/make-shrinkwrap.mjs` derives a production-only `npm-shrinkwrap.json`
-  (recording the resolved runtime tree with devDependencies stripped) at pack/release time; never commit
-  `npm-shrinkwrap.json` at the repo root because it shadows `package-lock.json` and breaks `npm ci`.
+- **Everything of others is inside:** `scripts/build.mjs` puts commander, tinyglobby and what they need into `dist/` and
+  their licences into `dist/licenses.txt`, because npm 12 no longer reads a lock file inside a package. Only
+  `@novitora/sdk` stands in `dependencies`, with its exact number; all else belongs in `devDependencies`. The keychain
+  package is machine code for each system, so it stays outside too, in `optionalDependencies` with its exact number: it
+  names its own parts exactly, and without it `login` keeps a file. `npm run pack:check` installs the package and fails
+  when more comes along.
 - The repository's version stays `0.0.0-development`; `scripts/set-version.mjs` sets the real one at release.
-- Conventional Commits; a `feat` or `fix` on `main` releases (`.releaserc.json`, `.github/workflows/release.yml`). A
-  commit that is marked as breaking stops the release: a person decides about a new first number.
+- Conventional Commits; a `feat` or `fix` on `main` releases (`scripts/release/plan.mjs`, `.github/workflows/release.yml`)
+  once all of `ci.yml` is green. A commit that is marked as breaking stops the release: a person decides about a new
+  first number. What a person writes about a version goes into `release-notes/<version>.md`.
   `novitora/novitora-convert-action` runs one exact version of this command: raise it there after a release.
+- **Same source, same file:** a release is built by `scripts/release/in-container.sh <version> <folder>`, and on your
+  machine it gives the same bytes. So no date, path or machine may get into `dist/`.
+- **A job that may write, or that hands a version over, installs nothing** and takes no stored secret. Nothing starts a
+  program through `npx`. `npm run release:check` holds that. After a change of an action run `gh actions-lock`
+  (`github/gh-actions-lock`), which renews `.github/workflows/actions.lock`.
 - No API keys or tokens in the repository, tests or logs.
 
 ## Layout
@@ -114,7 +122,8 @@ and its answer, `server.ts` the sign-in server, `store.ts` the profiles on the d
 `test/api.ts` a small Novitora in memory, which
 `test/cli.test.ts`, `test/folder.test.ts` (big folders) and `test/library.test.ts` (what only a program can ask for) run
 against · `test/live/` tests against
-a real API · `scripts/` build and release helpers · `.release/` pinned release tools.
+a real API · `scripts/` build and release helpers · `scripts/release/` the number, the build and the parts of a release,
+with their tests.
 
 ## Ownership, Licence Boundary, and Attribution
 
