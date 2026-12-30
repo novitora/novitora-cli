@@ -1,0 +1,14 @@
+{
+  "kind": "try",
+  "package": "novitora",
+  "version": "1.5.3",
+  "source": "npm",
+  "files": {
+    "novitora-1.5.3.tgz": "sha512-EaG7b90Jv8ASPoyciJc24Hlp75gsv7hlamnp1GAEjX6uSKWqsNZyaTiYq40wU0jLbwpxXfaIIw89oX3kk/shYg=="
+  },
+  "result": "green",
+  "says": "",
+  "started_at": "2026-12-30T03:33:42Z",
+  "seconds": 8,
+  "key": "novitora-2026-1"
+}
