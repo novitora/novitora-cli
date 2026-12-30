@@ -75,7 +75,8 @@ export class Door {
   /** True when the same work can be tried again now, false when waiting does not help. */
   private async passes(error: unknown): Promise<boolean> {
     if (error instanceof APIError && [429, 503].includes(error.status) && error.retryAfter !== undefined) {
-      const pause = error.retryAfter;
+      // "At once" is no pause: it would ask again and again without an end.
+      const pause = Math.max(1, error.retryAfter);
       if (pause * 1000 > this.patience.longestPause) return false;
       return this.close(() => this.waitUntil(Date.now() + pause * 1000, error.message));
     }
