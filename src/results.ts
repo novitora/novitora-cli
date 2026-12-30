@@ -6,7 +6,7 @@ import { access, constants } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { type Download, type FileObject, type Job, type Novitora, NovitoraError, save } from "@novitora/sdk/node";
-import { infoOf, keyOf, oneLine, pathsOf, UsageError } from "./inputs.js";
+import { infoOf, keyOf, oneLine, pathsOf, plain as plainText, UsageError } from "./inputs.js";
 import { type Ends, sendOn } from "./pipe.js";
 import type { Task } from "./plan.js";
 import { sizesInZip } from "./zip.js";
@@ -70,7 +70,7 @@ export const checkFolder = async (folder: string): Promise<void> => {
 
 /** Joined, and the stem cut so that a file system takes the name. */
 const joined = (stem: string, more: string, bytes: number): string => {
-  const letters = [...stem];
+  const letters = [...stem.slice(0, bytes)]; // a letter takes a byte at least
   while (letters.length > 1 && Buffer.byteLength(letters.join("") + more) > bytes) letters.pop();
   return letters.join("") + more;
 };
@@ -80,7 +80,11 @@ export const bodyOf = ({ input, keepsEnding, more }: Name, ending: string): stri
   joined(keepsEnding && keyOf(extname(input)) !== keyOf(ending) ? input : stemOf(input), more, 240);
 
 /** What makes a name free: nothing, else the name of the tool, else that and a number. */
-const endOf = (tool: string, count: number): string => (count === 0 ? "" : `-${tool}${count === 1 ? "" : `-${count}`}`);
+export const endOf = (tool: string, count: number): string => {
+  // The API gives the name of the tool too, and that is no path either.
+  const name = tool.replace(/[^\w-]+/g, "-").slice(0, 60);
+  return count === 0 ? "" : `-${name}${count === 1 ? "" : `-${count}`}`;
+};
 
 export const freeEnd = (tool: string, isFree: (end: string) => boolean): string => {
   for (let count = 0; ; count++) if (isFree(endOf(tool, count))) return endOf(tool, count);
@@ -89,15 +93,16 @@ export const freeEnd = (tool: string, isFree: (end: string) => boolean): string 
 /** The place of a result that the API calls `name`. That is only ever a name for us, never a path. */
 export const pathFor = ({ file, folder, name: own, tool, isTaken }: Place, name: string): string => {
   if (file) return file;
-  const given = basename(name);
+  const given = basename(oneLine(plainText(name)));
   const plain = ["", ".", ".."].includes(given) ? "result" : given;
-  const ending = extname(plain);
+  // The longest that a format has is `.numbers`. What is longer is a part of the name.
+  const ending = Buffer.byteLength(extname(plain)) > 15 ? "" : extname(plain);
   const pathWith = (end: string): string => {
     // Without an ending of its own, a result of `a.png` that keeps the old one would pass for another file's `a` with one.
     const body =
       own && ending
         ? bodyOf({ ...own, more: own.more + end }, ending)
-        : joined(stemOf(plain), end, 255 - Buffer.byteLength(ending));
+        : joined(plain.slice(0, plain.length - ending.length), end, 255 - Buffer.byteLength(ending));
     return join(folder, oneLine(body + ending));
   };
   return pathWith(freeEnd(tool, (end) => !isTaken(pathWith(end))));
@@ -276,10 +281,13 @@ export const saveJob = async (
   signal: AbortSignal,
   { claimed = new Set<string>(), isKnown = false, saved = new Map<string, boolean>() } = {},
 ): Promise<string[]> => {
+  const paths: string[] = [];
+  // `saved` cannot tell: it also knows what an earlier try of this job wrote.
+  const isOfThisJob = (path: string): boolean => paths.some((one) => keyOf(one) === keyOf(path));
   const keep = async (download: Download): Promise<string> => {
     const path = pathFor(place, download.name);
     try {
-      if (claimed.has(keyOf(path)) && !saved.has(keyOf(path)))
+      if (isOfThisJob(path) || (claimed.has(keyOf(path)) && !saved.has(keyOf(path))))
         throw new NovitoraError(`Another result of this run is saved as ${path}.`);
       claimed.add(keyOf(path));
       saved.set(keyOf(path), false);
@@ -296,11 +304,10 @@ export const saveJob = async (
   if (isMisnamed(job, place))
     throw new NovitoraError("The result is several files. End --out with .zip, or with / and add --each.");
   if (!place.each) return hasResult(job) ? [await keep(await client.download(job, { signal }))] : [];
-  const paths: string[] = [];
   for (const file of await outputsOf(client, job, signal)) {
     const path = pathFor(place, file.name);
     const isDone = saved.get(keyOf(path)) ?? (isKnown && !claimed.has(keyOf(path)));
-    if (isDone && (await isThere(path, file.size))) {
+    if (isDone && !isOfThisJob(path) && (await isThere(path, file.size))) {
       claimed.add(keyOf(path));
       paths.push(path);
     } else paths.push(await keep(await client.download(file, { signal })));

@@ -3,7 +3,7 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { setTimeout as sleep } from "node:timers/promises";
 import { APIError, type components, NotFoundError, NovitoraError, type RequestOptions } from "@novitora/sdk/node";
-import { oneLine, quotable, UsageError } from "../inputs.js";
+import { oneLine, plain, quotable, UsageError } from "../inputs.js";
 import { type Context, describe, say, sayError } from "../run.js";
 import { deliver, lineOf } from "./deliver.js";
 import { EVENTS, eventOf } from "./events.js";
@@ -109,7 +109,7 @@ export const listen = async (flags: ListenFlags, context: Context, everyMs = EVE
   const stop = () => end.abort();
   context.signal.addEventListener("abort", stop, { once: true });
   const { signal } = end;
-  const head = (text: string) => io.stderr(`${oneLine(text)}\n`);
+  const head = (text: string) => io.stderr(`${oneLine(plain(text))}\n`);
 
   let isAway = false;
   /** Asks the API until it answers. Only what cannot get better by waiting is an error. */

@@ -6,7 +6,7 @@ import { type ClientOptions, hasEnded, type Job, Novitora } from "@novitora/sdk/
 import { Argument, Command, CommanderError, InvalidArgumentError } from "commander";
 import { complete, SCRIPTS } from "./completion.js";
 import { examine, linesOf } from "./doctor.js";
-import { oneLine, UsageError } from "./inputs.js";
+import { jsonOf, oneLine, plain, UsageError } from "./inputs.js";
 import { PipedFile } from "./pipe.js";
 import { type RunFlags, type Schema, toolOf } from "./plan.js";
 import { checkFolder, checkFree, outOf, type Place, pipeJob, saveJob } from "./results.js";
@@ -169,7 +169,10 @@ const buildProgram = (
       throw new UsageError((error as Error).message.replace(/^baseURL\b/, "NOVITORA_BASE_URL"));
     }
   };
-  const print = (value: unknown) => io.stdout(`${JSON.stringify(value, null, 2)}\n`);
+  const print = (value: unknown) => io.stdout(`${jsonOf(value)}\n`);
+  const show = (text: string) => io.stdout(plain(text));
+  /** One line for one thing of a list. */
+  const showLine = (text: string) => io.stdout(`${oneLine(plain(text))}\n`);
 
   const withRunOptions = (command: Command): Command =>
     command
@@ -223,17 +226,17 @@ const buildProgram = (
         const all = [];
         for await (const one of client.tools.list({}, { signal })) all.push(one);
         if (flags.json) return print(all);
-        const width = Math.max(...all.map((one) => one.name.length));
-        for (const one of all) io.stdout(`${one.name.padEnd(width)}  ${one.title}\n`);
+        const width = all.reduce((most, one) => Math.min(60, Math.max(most, one.name.length)), 0);
+        for (const one of all) showLine(`${one.name.padEnd(width)}  ${one.title}`);
         return;
       }
       const tool = await toolOf(client, name, { to: flags.to, from_format: flags.from }, signal);
       if (flags.json) return print(tool);
-      io.stdout(`${tool.name}: ${tool.description}\n`);
+      show(`${tool.name}: ${tool.description}\n`);
       const files = new Set(tool.file_fields.map((one) => one.name));
       for (const one of tool.file_fields) {
         const count = one.max_files > 1 ? `up to ${one.max_files} files: ` : "";
-        io.stdout(`\n  ${one.name}  (${count}${one.accepts.join(", ")})\n`);
+        show(`\n  ${one.name}  (${count}${one.accepts.join(", ")})\n`);
       }
       for (const { properties = {}, required = [] } of [tool.input_schema, tool.settings_schema] as Schema[]) {
         for (const [option, field] of Object.entries(properties)) {
@@ -243,12 +246,11 @@ const buildProgram = (
           if (required.includes(option)) facts.push("required");
           if (field.default !== undefined && field.default !== null)
             facts.push(`${JSON.stringify(field.default)} when left out`);
-          io.stdout(`\n  ${option}  (${facts.join(", ")})\n    ${field.description ?? ""}\n`);
+          show(`\n  ${option}  (${facts.join(", ")})\n    ${field.description ?? ""}\n`);
         }
       }
-      if (tool.needs_one_of.length > 0)
-        io.stdout(`\nAt least one of these is needed: ${tool.needs_one_of.join(", ")}\n`);
-      io.stdout(`\n${tool.docs_url}\n`);
+      if (tool.needs_one_of.length > 0) show(`\nAt least one of these is needed: ${tool.needs_one_of.join(", ")}\n`);
+      show(`\n${tool.docs_url}\n`);
     });
 
   program
@@ -263,7 +265,7 @@ const buildProgram = (
       const found = [];
       for await (const one of client.formats.list(query, { signal })) found.push(one);
       if (flags.json) print(found);
-      else for (const one of found) io.stdout(`${one.name} -> ${flags.to ?? one.converts_to.join(", ")}\n`);
+      else for (const one of found) showLine(`${one.name} -> ${flags.to ?? one.converts_to.join(", ")}`);
       if (found.length === 0) {
         say(io, "There is no such conversion.");
         done(EXIT_FAILED);
@@ -292,7 +294,7 @@ const buildProgram = (
         if (found.length >= limit) break;
       }
       if (json) return print(found);
-      for (const one of found) io.stdout(`${one.id}  ${one.status.padEnd(9)}  ${one.created_at}  ${one.tool}\n`);
+      for (const one of found) showLine(`${one.id}  ${one.status.padEnd(9)}  ${one.created_at}  ${one.tool}`);
     });
   jobs
     .command("get")
@@ -364,7 +366,7 @@ const buildProgram = (
     .action(async (id: string, flags: { json?: boolean }) => {
       const job = await contextFor().client.jobs.cancel(id, { signal });
       if (flags.json) return print(job);
-      io.stdout(`${job.status}\n`);
+      showLine(job.status);
     });
   jobs
     .command("delete")
@@ -412,7 +414,7 @@ const buildProgram = (
     .action(async (flags: { json?: boolean }) => {
       const report = await examine({ env, cwd, signal, ...(run.client ? { client: run.client } : {}) });
       if (flags.json) print(report);
-      else io.stdout(linesOf(report));
+      else show(linesOf(report));
       const failed = report.checks.filter(({ status }) => status === "fail").map(({ name }) => name);
       if (failed.length > 0)
         done(failed.some((one) => one === "key" || one === "credits") ? EXIT_REFUSED : EXIT_FAILED);
@@ -466,7 +468,7 @@ export const run = async (argv: string[], options: RunOptions = {}): Promise<num
   const tellJson = (error: NonNullable<Result["error"]>) => {
     if (!wantsJson(argv)) return;
     const answer = LISTS.includes(heard.command.join(" ")) ? [{ ...blankResult(), error }] : { error };
-    io.stdout(`${JSON.stringify(answer, null, 2)}\n`);
+    io.stdout(`${jsonOf(answer)}\n`);
   };
   try {
     if (argv[0] === "__complete") await offer(argv.slice(1), program, options, io).catch(() => {});
