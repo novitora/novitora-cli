@@ -357,7 +357,8 @@ describe("--record", () => {
   it("pays nothing for what is done, wherever the results, the files and the key are by now", async () => {
     await put(["in/a.docx", "in/b.docx", "in/c-damaged.docx"]);
     expect((await cli(line)).exit).toBe(EXIT_FAILED);
-    const [one] = await record();
+    // The lines come sorted by their time, and the damaged file can end a second before the others.
+    const one = (await record()).find(({ inputs }) => inputs[0].name === "a.docx");
     expect(one).toMatchObject({
       inputs: [{ path: join(dir, "in/a.docx"), name: "a.docx", sha256: expect.stringMatching(/^[0-9a-f]{64}$/) }],
       tool: "convert",
