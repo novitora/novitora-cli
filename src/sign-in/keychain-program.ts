@@ -17,7 +17,9 @@ for await (const chunk of process.stdin.setEncoding("utf8")) text += chunk;
 try {
   const { ask, service, account, value } = JSON.parse(text) as Record<string, string>;
   // Not a plain import: npm leaves the package out on a system that it has no version for.
-  const { Entry } = createRequire(import.meta.url)("@napi-rs/keyring") as {
+  // Read here and not through packed(): this program shares no file with the command.
+  const keyring = globalThis.novitoraPacked?.keyring?.() ?? createRequire(import.meta.url)("@napi-rs/keyring");
+  const { Entry } = keyring as {
     Entry: new (service: string, account: string, options: Options) => Entry;
   };
   // Without this it would fall back on a store in the memory of Linux, and the sign-in were gone after a restart.

@@ -3,6 +3,7 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { packed } from "../packed.js";
 
 // The keychain of the system: macOS, Windows, and the Secret Service of a Linux desktop. Each call is a program of its
 // own, because a keychain can hang for good (no desktop, a dialog that nobody sees), and only a program can be ended.
@@ -80,7 +81,7 @@ const onMac = async (ask: Ask, account: string, value: string, limit: number): P
 };
 
 const elsewhere = async (ask: Ask, account: string, value: string, limit: number): Promise<string | null> => {
-  const args = [fileURLToPath(new URL("./keychain-program.js", import.meta.url))];
+  const args = [packed()?.asKeychain ?? fileURLToPath(new URL("./keychain-program.js", import.meta.url))];
   const input = JSON.stringify({ ask, service: SERVICE, account, value });
   const { code, out } = await runProgram({ file: process.execPath, args, input }, limit);
   if (code !== 0) throw new Error("this system has none that can be reached");
