@@ -4,11 +4,13 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
+import type { Download, Novitora } from "@novitora/sdk/node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXIT_FAILED, EXIT_NOT_READY, EXIT_OK, EXIT_REFUSED, EXIT_STOPPED, EXIT_USAGE, run } from "../src/index.js";
-import { pathFor } from "../src/results.js";
+import { pathFor, saveJob } from "../src/results.js";
 import { VERSION } from "../src/version.js";
+import { lineOf } from "../src/webhooks/deliver.js";
 import { Api, type Job, type Refusal } from "./api.js";
 import { FIRST, holdToSchema, SCHEMA } from "./schema.js";
 
@@ -156,6 +158,44 @@ describe("a file and its result", () => {
     };
     const name = { input: "a.png", keepsEnding: true, more: "" };
     expect(pathFor({ ...place, name, isTaken }, "a")).toBe(join(dir, "a-convert"));
+    // Nor is the name of a tool, and an ending is short, or it is none.
+    const isPlain = (path: string) => path === join(dir, "x.pdf");
+    for (const tool of ["../../x", "..", "/etc/x", "a\\..\\b", "x".repeat(5000)]) {
+      const path = pathFor({ ...place, tool, isTaken: isPlain }, "x.pdf");
+      expect(dirname(path)).toBe(dir);
+      expect(basename(path)).toMatch(/^x-[\w-]{1,60}\.pdf$/);
+    }
+    for (const own of [undefined, name]) {
+      const path = pathFor({ ...place, name: own }, `a.${"b".repeat(250)}`);
+      expect(Buffer.byteLength(basename(path))).toBeLessThanOrEqual(255);
+    }
+    const long = { ...name, input: `${"a".repeat(250)}.b` };
+    const isLong = (given: string, own?: typeof name) =>
+      Buffer.byteLength(basename(pathFor({ ...place, name: own }, given))) > 255;
+    expect(isLong(`x.${"あ".repeat(14)}`, long)).toBe(false);
+    const began = performance.now();
+    expect(isLong("a".repeat(500_000))).toBe(false);
+    expect(performance.now() - began).toBeLessThan(1000);
+    expect(basename(pathFor(place, "invoice_\u202efdp.sh"))).toBe("invoice_ fdp.sh");
+  });
+
+  it("does not let one result of a job replace another of the same name", async () => {
+    const outputs = ["x/a.pdf", "a.pdf"].map((name, at) => ({ id: `file_${at}`, name, label: null, size: 5 }));
+    const job = { id: "job_1", outputs, output_count: 2, download_url: null } as unknown as Parameters<
+      typeof saveJob
+    >[1];
+    const download = async ({ id }: { id: string }) =>
+      ({ name: "a.pdf", isZip: false, stream: new Blob([id]).stream() }) as unknown as Download;
+    const client = { download } as unknown as Novitora;
+    const place = { tool: "convert", folder: dir, name: undefined, isTaken: () => false, each: true, overwrite: true };
+    const saved = new Map<string, boolean>();
+    for (let time = 0; time < 4; time++) {
+      // Also when only the answer with the file itself says the same name.
+      if (time === 2) Object.assign(outputs[1] ?? {}, { name: "b.pdf" });
+      const work = saveJob(client, job, place, new AbortController().signal, { saved });
+      await expect(work).rejects.toThrow("Another result of this run is saved as");
+      expect(await readFile(join(dir, "a.pdf"), "utf8")).toBe("file_0");
+    }
   });
 
   it("does not let one result of a run replace another", async () => {
@@ -1131,6 +1171,58 @@ describe("the other commands", () => {
     expect((await cli("jobs delete job_1")).out).toBe("deleted\n");
     expect(await cli("jobs wait job_1")).toMatchObject({ exit: EXIT_FAILED, err: expect.stringContaining("req_1") });
     expect(JSON.parse((await cli("account")).out)).toMatchObject({ credits: { available: 5 } });
+  });
+
+  it("prints no text of somebody else as a command for the terminal", async () => {
+    const odd = "\u001b[2J\u009b\u202e\r";
+    const names = { name: `x${odd}`, title: odd, description: `One.\nTwo.${odd}`, docs_url: odd };
+    const field = { name: odd, accepts: [odd], min_files: 0, max_files: 1, required: false };
+    const input_schema = { properties: { [odd]: { type: "string", description: odd, enum: [odd], default: odd } } };
+    const tool = { ...names, file_fields: [field], needs_one_of: [odd], input_schema, settings_schema: {} };
+    const lists = { warnings: [], outputs: [], inputs: [], data: null, credits: 0 };
+    const job = { id: `job_1${odd}`, tool: odd, status: `succeeded${odd}`, created_at: odd, ...lists };
+    const fetch = async (address: string, init?: RequestInit) => {
+      const { pathname } = new URL(new Request(address, init).url);
+      if (pathname.startsWith("/v1/tools/") && init?.method !== "POST")
+        return Response.json(pathname.endsWith("x") ? tool : { ...tool, needs_one_of: [] });
+      if (init?.method === "POST" || pathname.startsWith("/v1/jobs/")) return Response.json(job);
+      const all = pathname === "/v1/jobs" ? job : { ...tool, converts_to: [odd] };
+      return Response.json({ data: [all], next_cursor: null });
+    };
+    Object.assign(api, { fetch });
+    for (const line of [
+      "tools",
+      "tools x",
+      "tools --json",
+      "formats",
+      "formats --json",
+      "jobs list",
+      "jobs list --json",
+      "jobs get job_1",
+      "jobs cancel job_1",
+      "account",
+      "run draw-chart --no-wait",
+      "run draw-chart --no-wait --json",
+    ]) {
+      const { exit, out, err } = await cli(line);
+      expect({ line, exit, err }).toEqual({ line, exit: EXIT_OK, err: "" });
+      expect(out).not.toMatch(/[^\P{Cc}\n]|\u202e/u);
+    }
+    // Many tools, one with a name of a page, and a job that says nothing about its data.
+    const many = Array.from({ length: 200_000 }, () => ({ name: "a", title: "" }));
+    Object.assign(api, {
+      fetch: async () => Response.json({ data: [{ name: "b".repeat(1000), title: "" }, ...many] }),
+    });
+    const list = await cli("tools");
+    expect([list.exit, list.err]).toEqual([EXIT_OK, ""]);
+    expect(list.out.length).toBeLessThan(200_000 * 100);
+    Object.assign(api, { fetch });
+    const event = { type: "job.succeeded", data: { ...job, id: `${job.id}\n` } } as unknown as Parameters<
+      typeof lineOf
+    >[0];
+    expect(lineOf(event, { status: 200, text: odd })).toMatch(/^[^\p{Cc}\u202e]+\n$/u);
+    expect((await cli("tools x")).out).toContain("One.\nTwo.");
+    expect(JSON.parse((await cli("tools x --json")).out.replaceAll("/", "\\"))).toMatchObject({ name: `x${odd}` });
   });
 
   it("knows its version and shows how it is used", async () => {
