@@ -874,7 +874,6 @@ class Run {
     sayError(this.context.io, about, told);
     this.hint ??= this.context.hint(error);
     const code = exitOf(error);
-    this.ends.set(code, (this.ends.get(code) ?? 0) + 1);
     this.progress.failed++;
   }
 
