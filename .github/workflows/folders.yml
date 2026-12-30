@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: novitora/novitora-test-server
-          ref: 78452849383b0a31b3d3bf6e7ef60cbf647d8ff7
+          ref: 29828e3ea93a06fb0473a34c8d3e26a61926e1cf
           path: out/test-server
           persist-credentials: false
       - name: Install the packed package
