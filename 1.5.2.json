@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.5.2",
+  "commit": "e86fd16e63c390d62e63f4cb1fefa01e224d3950",
+  "files": {
+    "novitora-1.5.2.tgz": "sha512-/jlfDnDhuQDAqjBhwrhnuOmfv0aNcpwZf+ZpIb/V5VIiF/BXZliQUx10RwFqVM631w01uwjleMDSmW56zKgInw=="
+  },
+  "pull_requests": {
+    "21": "Prints plain text only, keeps every result in its folder, and uses the library 1.7.7."
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-30T01:24:51Z",
+  "key": "novitora-2026-1"
+}
