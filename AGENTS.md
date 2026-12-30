@@ -12,6 +12,10 @@ patterns.
   it on macOS and Windows.
 - `npm run test:live` builds the command and runs `test/live/` against `NOVITORA_BASE_URL` with `NOVITORA_API_KEY`. A
   test key is enough on production.
+- **CI's `Shared scenarios`** takes the packed package through every scenario of
+  [`novitora-test-server`](https://github.com/novitora/novitora-test-server), at the commit that stands in
+  `.github/workflows/ci.yml`. When it is red, the repair belongs here. How to run it yourself: the README there. A newer commit comes
+  in by a pull request that changes nothing else.
 
 ## Rules
 
