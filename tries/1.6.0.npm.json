@@ -6,9 +6,9 @@
   "files": {
     "novitora-1.6.0.tgz": "sha512-R8dCMuz2CrliTNa6QRMyF0YsW9q0wD05VHjp10c1aVUMamLytlDMrU4ltbxAvyowhBiSPGW6MXbm0uhXHvNkeA=="
   },
-  "result": "red",
-  "says": "error: unknown option '--again'",
-  "started_at": "2026-12-30T08:41:48Z",
-  "seconds": 8,
+  "result": "green",
+  "says": "",
+  "started_at": "2026-12-30T09:36:26Z",
+  "seconds": 14,
   "key": "novitora-2026-1"
 }
