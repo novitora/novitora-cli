@@ -789,6 +789,24 @@ describe("what passes by itself", () => {
     expect(JSON.parse(wrong.out)).toMatchObject([{ error: { code: "invalid_credentials" } }, {}, {}]);
   });
 
+  it("asks no second time at once, whatever the answer says", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    api.onStart = () => ({ status: 429, code: "rate_limited", headers: { "retry-after": "0" } });
+    const alone = await cli("convert in/a.docx --to pdf --out a.pdf");
+    expect(alone).toMatchObject({ exit: EXIT_REFUSED, err: expect.stringContaining("about rate_limited") });
+    expect(alone.err).not.toContain("It goes on by itself");
+    const tries = api.starts.length;
+    expect(tries).toBeLessThanOrEqual(3);
+    // A folder waits for a second each time, until the limit is over.
+    let left = 3;
+    api.onStart = () =>
+      left-- > 0 ? { status: 429, code: "rate_limited", headers: { "retry-after": "0" } } : undefined;
+    expect(await cli("convert in --to pdf --out out --concurrency 1")).toMatchObject({
+      exit: EXIT_OK,
+      err: expect.stringMatching(/It goes on by itself at .*, in about 1 second/),
+    });
+  });
+
   it("goes on when the network comes back, and pays once", async () => {
     await put(["in/a.docx", "in/b.docx", "in/c.docx"]);
     let broken = 0;
@@ -1012,5 +1030,475 @@ describe("how far it is", () => {
     const [clear, drawn] = ["\r\u001b[2K", "0 done   8 running "];
     expect(terminal.text().startsWith(`${clear}${drawn}${clear}a message\n${clear}${drawn}`)).toBe(true);
     expect(terminal.text().endsWith(clear)).toBe(true);
+  });
+});
+
+describe("flags that do not go together", () => {
+  const record = "--record does not go with";
+  const watch = "--watch does not go with";
+  it.each([
+    ["in --exclude x --exclude", " ", "--exclude is empty. Is a variable not set?"],
+    ["in --record", " ", "--record is empty. Is a variable not set?"],
+    ["in --record r --no-wait", "", `${record} --no-wait: it writes down how each file ended.`],
+    ["in/a.docx --record r --out -", "", `${record} --out -: what went into a pipe is not here the next time.`],
+    ["in --watch --no-wait", "", `${watch} --no-wait: it waits for each result.`],
+    ["in --watch --max-wait 5", "", `${watch} --max-wait: it waits for each result.`],
+    ["in --watch --json", "", `${watch} --json: a list has an end. --record writes a line for each file.`],
+    ["in --watch --together", "", `${watch} --together: nobody knows when all files are there.`],
+    ["in --watch --again", "", `${watch} --again: it converts what is new, and that once.`],
+    ["--watch", "", "--watch looks at folders and patterns. Say which."],
+    ["in http://a.test/a.docx --watch", "", "--watch looks at folders and patterns. Say which."],
+    ["in HTTPS://a.test/a.docx --watch", "", "--watch looks at folders and patterns. Say which."],
+    ["- --watch", "", "--watch looks at folders and patterns. Say which."],
+    ["file_Ab12 --watch", "", "--watch looks at folders and patterns. Say which."],
+    ["job_Ab12 --watch", "", "--watch looks at folders and patterns. Say which."],
+  ])("%s%s", async (line, more, why) => {
+    await put(["in/a.docx"]);
+    const { exit, err } = await cli([...`convert ${line}`.split(" "), ...(more ? [more] : []), "--to", "pdf"]);
+    expect({ exit, first: err.split("\n")[0] }).toEqual({ exit: EXIT_USAGE, first: `novitora: ${why}` });
+    expect(api.starts).toHaveLength(0);
+  });
+
+  it("takes a folder whose name only looks like a pipe, a link or an id", async () => {
+    const names = ["in-", "file_ab.d", "my-file_ab", "file_a-b"];
+    await put(names.map((name) => `${name}/a.docx`));
+    for (const name of names)
+      expect(await cli(`convert ${name} --to pdf --out out --watch --dry-run`)).toMatchObject({ exit: EXIT_OK });
+  });
+});
+
+describe("what the line about the cost says", () => {
+  const costLine = async (more: string, credits: number | null, test = false) => {
+    api.account = { test, credits: { available: credits, held: 0 }, caller: { caps: [] } };
+    return (await cli(`convert in --to pdf --out out --dry-run${more}`)).err;
+  };
+  it("names a limit only when that stops it, and never for a test key", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    const two = "novitora: 2 files, 30 bytes. At least 2 credits.";
+    expect(await costLine("", 2)).toBe(`${two} You have 2.\n`);
+    expect(await costLine("", 1)).toBe(`${two} You have 1. That is not enough for all of them.\n`);
+    expect(await costLine(" --max-credits 2", 9)).toBe(`${two} You have 9.\n`);
+    expect(await costLine(" --max-credits 1", 9)).toBe(`${two} You have 9. --max-credits stops it at 1.\n`);
+    expect(await costLine(" --max-credits 1", null, true)).toBe(
+      "novitora: 2 files, 30 bytes. A test key pays nothing.\n",
+    );
+  });
+
+  it("counts jobs where there are no files, and says when nothing would be paid", async () => {
+    expect((await cli("run capture-webpage --option url=https://a.test --out a.png --dry-run")).err).toBe(
+      "novitora: 1 job. At least 1 credit. You have 5.\n",
+    );
+    await put(["in/a.docx", "in/b.docx", "out/a.pdf", "out/b.pdf"]);
+    expect((await cli("convert in --to pdf --out out --dry-run")).err).toContain(
+      "novitora: Nothing would be started, so nothing would be paid.\n",
+    );
+    // With --overwrite nothing is in the way, and a job that is only started has no place to look at.
+    for (const more of ["--overwrite", "--no-wait"])
+      expect((await cli(`convert in --to pdf --out out --dry-run ${more}`)).err).toContain("At least 2 credits.");
+  });
+});
+
+describe("what --json says about each file", () => {
+  const listed = async (line: string | string[]) => JSON.parse((await cli(line)).out) as Record<string, unknown>[];
+  it("how big it was, also behind a link, and the result beside it", async () => {
+    await put(["a.docx"], "12345");
+    const [own] = await listed("convert a.docx --to pdf --out a.pdf --json");
+    expect(own).toMatchObject({ input_bytes: 5, output_bytes: 11, status: "succeeded", error: null });
+    const [link] = await listed("convert https://a.test/b.docx --to pdf --out b.pdf --json");
+    expect(link).toMatchObject({ input_bytes: 1000, credits: 1 });
+    const { fetch } = api;
+    // Of very many files a job names only the first.
+    const more: typeof fetch = async (address, init) => {
+      const answer = await fetch(address, init);
+      if (!String(address).includes("/v1/")) return answer;
+      const text = (await answer.text()).replaceAll('"input_count":1', '"input_count":2');
+      return new Response(text, answer);
+    };
+    Object.assign(api, { fetch: more });
+    const [many] = await listed("convert https://a.test/c.docx --to pdf --out c.pdf --json");
+    expect(many).toMatchObject({ input_bytes: null });
+    const [none] = await listed("run capture-webpage --option url=https://a.test --out d.png --json");
+    expect(none).toMatchObject({ input_bytes: null, inputs: [] });
+  });
+
+  it("what an earlier run found out, asked for whole", async () => {
+    await put(["in/a.pdf", "in/b.pdf"]);
+    const line = "run ocr-pdf in --out out --json";
+    const first = await listed(line);
+    const second = await listed(line);
+    expect(second.map(({ data }) => data)).toEqual([{ page_count: 1 }, { page_count: 1 }]);
+    expect(second.map(({ outputs }) => outputs)).toEqual(first.map(({ outputs }) => outputs));
+    expect(api.paid).toBe(2);
+  });
+
+  it("why it was not sent", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    const dear = await listed("convert in --to pdf --out out --max-credits 1 --concurrency 1 --json");
+    const message = "Not done, because --max-credits 1 leaves too little for it.";
+    expect(dear.map(({ error }) => error)).toEqual([null, { message, code: null, param: null, request_id: null }]);
+    api = new Api();
+    api.onStart = () => ({ status: 401, code: "invalid_credentials" });
+    const shut = await listed("convert in --to pdf --out two --concurrency 1 --json");
+    expect(shut.map(({ error }) => (error as { message: string }).message)[1]).toBe(
+      "Not sent, because another file failed for a reason that holds for all.",
+    );
+  });
+});
+
+describe("what a line of the record holds", () => {
+  const line = "convert in --to pdf --out out --record run.jsonl --concurrency 1";
+  it("how it ended, with the result or the reason", async () => {
+    await put(["in/a.docx", "in/damaged.docx"]);
+    expect((await cli(line)).err).toContain("1 of 2 files done, 1 failed.");
+    const [good, bad] = (await record()).sort((a, b) => a.inputs[0].name.localeCompare(b.inputs[0].name));
+    expect(good).toMatchObject({ status: "succeeded", job_id: "job_1", credits: 1, warnings: [], error: null });
+    expect(good.outputs).toEqual([{ path: expect.stringMatching(/a\.pdf$/), size: 11 }]);
+    expect(good.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect(good.inputs[0]).toEqual({
+      path: expect.stringMatching(/a\.docx$/),
+      name: "a.docx",
+      sha256: createHash("sha256").update("about in/a.docx").digest("hex"),
+    });
+    expect(bad).toMatchObject({ status: "failed", outputs: [], error: { code: "file_damaged" } });
+    // A tool that makes files found nothing out, and nothing was found out about one that failed.
+    expect(["data" in good, "data" in bad]).toEqual([false, false]);
+    expect(Object.keys(bad.error)).toEqual(["code", "message"]);
+  });
+
+  it("which file could not be read any more", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    api.onStart = () => {
+      rmSync(join(dir, "in/b.docx"), { force: true });
+      return undefined;
+    };
+    const { exit } = await cli(line);
+    const failed = (await record()).filter(({ status }) => status === "failed");
+    expect({ exit, inputs: failed.map(({ inputs }) => inputs) }).toEqual({
+      exit: EXIT_FAILED,
+      inputs: [[{ path: expect.stringMatching(/b\.docx$/), name: "", sha256: "" }]],
+    });
+    expect(failed[0]).toMatchObject({ tool: "convert", options: "", job_id: null, credits: null });
+  });
+
+  it("stops when it cannot be written, or the next run would pay again", async () => {
+    await put(["in/a.docx", "in/b.docx", "in/c.docx"]);
+    vi.spyOn(RunRecord.prototype, "write").mockRejectedValue(new Error("the disk is full"));
+    const { exit, err } = await cli(line);
+    expect({ exit, sent: sent(), told: err.match(/The record cannot be written: the disk is full/g)?.length }).toEqual({
+      exit: EXIT_FAILED,
+      sent: ["a.docx"],
+      told: 1,
+    });
+    expect(err).toContain("1 of 3 files done, 1 failed, 2 not sent, because the answer would be the same.");
+  });
+
+  it("counts what it knows, one or many, and what else is here", async () => {
+    await put(["in/a.docx"]);
+    await cli(line);
+    expect((await cli(line)).err).toContain(
+      "novitora: 1 file is done already in run.jsonl, so nothing was sent for it.\n",
+    );
+    await put(["in/b.docx"]);
+    await cli(line);
+    expect((await cli(line)).err).toContain(
+      "novitora: 2 files are done already in run.jsonl, so nothing was sent for them.\n",
+    );
+    const plain = line.replace(" --record run.jsonl", "");
+    expect((await cli(plain)).err).toContain(
+      "novitora: 2 results were here already, so nothing was sent for them. --again --overwrite makes them anew.\n",
+    );
+    expect((await cli(plain.replace("in", "in/a.docx"))).err).toContain(
+      "novitora: 1 result was here already, so nothing was sent for it. --again --overwrite makes it anew.\n",
+    );
+    expect(api.paid).toBe(2);
+  });
+});
+
+describe("Ctrl-C", () => {
+  const stopped = async (line: string, isThere: () => void) => {
+    const stop = new AbortController();
+    const running = cli(line, { signal: stop.signal });
+    await vi.waitFor(isThere, 5000);
+    stop.abort();
+    return running;
+  };
+  it("counts the jobs that go on, and says what the same command does next", async () => {
+    await put(["in/1-slow.docx", "in/2-slow.docx"]);
+    const runs = (count: number) => () => expect(api.jobs.size).toBe(count);
+    const both = await stopped("convert in --to pdf --out out", runs(2));
+    expect(both).toMatchObject({ exit: EXIT_STOPPED });
+    expect(both.err).toContain(
+      "novitora: stopped, 0 of 2 files done. 2 jobs go on without you. The same command goes on from here, and nothing is paid twice.\n",
+    );
+    const anew = await stopped("convert in --to pdf --out out --again", runs(4));
+    expect(anew.err).toContain(
+      "novitora: stopped, 0 of 2 files done. With --again the same command begins anew, and costs again.\n",
+    );
+    const link = await stopped("convert https://a.test/slow.docx --to pdf --out a.pdf", runs(5));
+    expect(link.err).toContain(
+      "novitora: stopped, 0 of 1 file done. The same command goes on from here, but it reads links anew, and that costs again.\n",
+    );
+    expect(link.err).toContain("goes on as job_5. Get it with: novitora jobs wait job_5");
+  });
+});
+
+describe("what --watch does with a file that", () => {
+  const during = async (line: string, work: () => Promise<void>) => {
+    const stop = new AbortController();
+    const running = cli(line, { signal: stop.signal });
+    try {
+      await work();
+    } finally {
+      stop.abort();
+    }
+    return running;
+  };
+  const made = async () => (await readdir(join(dir, "out")).catch(() => [])).sort();
+  const line = "convert in --to pdf --out out --watch";
+
+  it("has changed: it is new work, and the new result takes the place of the old one", async () => {
+    await put(["in/a.docx"], "one");
+    const { err } = await during(`${line} --overwrite`, async () => {
+      await vi.waitFor(async () => expect(await made()).toEqual(["a.pdf"]), 5000);
+      await put(["in/a.docx"], "another");
+      await vi.waitFor(async () => expect(await readFile(join(dir, "out/a.pdf"), "utf8")).toContain("job_2"), 5000);
+    });
+    expect({ made: await made(), paid: api.paid }).toEqual({ made: ["a.pdf"], paid: 2 });
+    expect(err).toContain("novitora: Looking for new files. Ctrl-C stops it.\n");
+    expect(err).toContain("novitora: stopped, 2 of 2 files done.");
+  });
+
+  it("is gone before its turn comes: it is no failure and does not count", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    api.onStart = () => {
+      rmSync(join(dir, "in/b.docx"), { force: true });
+      return undefined;
+    };
+    const { err } = await during(`${line} --concurrency 1`, async () => {
+      await vi.waitFor(async () => expect(await made()).toEqual(["a.pdf"]), 5000);
+      await sleep(300);
+      // It comes back, and is done then.
+      api.onStart = () => undefined;
+      await put(["in/b.docx"]);
+      await vi.waitFor(async () => expect(await made()).toEqual(["a.pdf", "b.pdf"]), 5000);
+    });
+    expect(err).toContain("novitora: stopped, 2 of 2 files done.");
+    expect(err).not.toContain("ENOENT");
+  });
+
+  it("does not go with another one: it is told about, and those that fit are done", async () => {
+    await put(["one/a.docx"]);
+    const both = "convert one/*.docx two/*.docx --to pdf --out out --watch";
+    const { err } = await during(both, async () => {
+      await vi.waitFor(async () => expect(await made()).toEqual(["a.pdf"]), 5000);
+      await put(["two/a.docx", "two/b.docx"]);
+      await vi.waitFor(async () => expect(await made()).toEqual(["a.pdf", "b.pdf"]), 5000);
+      await sleep(200);
+    });
+    expect(err).toContain("The results of one/a.docx and two/a.docx would have the same names in out");
+    expect(err).toContain("novitora: stopped, 2 of 3 files done.");
+    expect(api.paid).toBe(2);
+  });
+
+  it("works while others wait for a lane, and ends when the work is over", async () => {
+    await put(["in/a.docx", "in/b.docx", "in/c.docx"]);
+    api.looks = 2;
+    await during(`${line} --concurrency 1`, async () => {
+      await vi.waitFor(async () => expect(await made()).toHaveLength(1), 5000);
+      await put(["in/d.docx", "in/e.docx"]);
+      await vi.waitFor(async () => expect(await made()).toHaveLength(5), 9000);
+    });
+    expect({ most: api.most, paid: api.paid }).toEqual({ most: 1, paid: 5 });
+  });
+});
+
+describe("work that is there already", () => {
+  const listOf = () => api.requests.filter(({ method, url }) => method === "GET" && url.pathname === "/v1/jobs");
+
+  it("is done anew when one of its files is gone, or all of them are", async () => {
+    await put(["a.pdf", "b.pdf"]);
+    const line = "run ocr-pdf a.pdf b.pdf --out out";
+    await cli(line);
+    await rm(join(dir, "out"), { recursive: true });
+    // A day later. Of the first job one file is still named, the second one names none any more.
+    api.forgetFiles();
+    const [first, second] = [...api.jobs.values()];
+    Object.assign(first?.outputs[1] ?? {}, { status: "ready" });
+    Object.assign(second ?? {}, { outputs: [], output_count: 0, expires_at: new Date(Date.now() - 1).toISOString() });
+    expect(await cli(line)).toMatchObject({ exit: EXIT_OK });
+    expect({ paid: api.paid, files: (await readdir(join(dir, "out"))).sort() }).toEqual({
+      paid: 4,
+      files: ["a.pdf", "b.pdf"],
+    });
+  });
+
+  it("gives what was found once more, as long as the API has it", async () => {
+    await put(["a.pdf", "b.pdf"]);
+    const line = "run file-info a.pdf b.pdf --concurrency 1";
+    const { out } = await cli(line);
+    expect(await cli(line)).toMatchObject({ exit: EXIT_OK, out });
+    expect(api.starts).toHaveLength(2);
+    // Then the record of the job is there, and what it found is not.
+    api.forgetFiles();
+    const anew = out.replace("job_1", "job_3").replace("job_2", "job_4");
+    expect(await cli(line)).toMatchObject({ exit: EXIT_OK, out: anew });
+    expect(api.starts).toHaveLength(4);
+  });
+
+  it("begins anew when its job was deleted a moment ago, and only then", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    await cli("convert in --to pdf --out one");
+    const refuse = (status: number, code: string) => {
+      api.onCall = ({ pathname }) => (/\/jobs\/job_\d+$/.test(pathname) ? { status, code } : undefined);
+    };
+    refuse(403, "missing_scope");
+    expect((await cli("convert in --to pdf --out two")).exit).toBe(EXIT_REFUSED);
+    expect(api.starts).toHaveLength(2);
+    refuse(404, "not_found");
+    await cli("convert in --to pdf --out two");
+    expect(api.starts).toHaveLength(4);
+  });
+
+  it("is looked for as far back as it can be", async () => {
+    await put(Array.from({ length: 11 }, (_, at) => `in/${at}.docx`));
+    const line = "convert in --to pdf --out out";
+    const days = () => {
+      const [list] = listOf().slice(-1);
+      return Math.round((Date.now() - Date.parse(list?.url.searchParams.get("created_after") ?? "")) / 86_400_000);
+    };
+    await cli(line);
+    expect(days()).toBe(4);
+    // A result lies there, and it can be as old as a record of the API.
+    await cli(line);
+    expect(days()).toBe(91);
+    expect(api.paid).toBe(11);
+  });
+
+  it("needs a key that may read it only where a result lies", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    api.onCall = ({ pathname }) => (pathname === "/v1/jobs" ? { status: 401, code: "x" } : undefined);
+    expect((await cli("convert in --to pdf --out out")).exit).toBe(EXIT_OK);
+    expect((await cli("convert in --to pdf --out out")).exit).toBe(EXIT_REFUSED);
+    expect(api.starts).toHaveLength(2);
+  });
+
+  it("is listed although its record cannot be read whole", async () => {
+    await put(["in/a.docx", "in/b.docx"]);
+    const line = "convert in --to pdf --out out --json";
+    const { out } = await cli(line);
+    api.onCall = ({ pathname }) => (/\/jobs\/job_\d+$/.test(pathname) ? { status: 404, code: "x" } : undefined);
+    const again = await cli(line);
+    expect({ exit: again.exit, out: JSON.parse(again.out) }).toEqual({ exit: EXIT_OK, out: JSON.parse(out) });
+  });
+});
+
+describe("--dry-run", () => {
+  it("lists what would be made, what is here, and what is in the way", async () => {
+    await put(["in/a.docx"]);
+    await cli("convert in/a.docx --to pdf --out out");
+    await put(["in/b.docx", "in/c.docx", "out/c.pdf"]);
+    const line = "convert in --to pdf --out out --dry-run";
+    const { exit, out, err } = await cli(`${line} --json`);
+    const listed = JSON.parse(out) as { outputs: string[]; output_bytes: number | null; error: unknown }[];
+    expect(listed.map((one) => one.outputs.map((path) => basename(path)))).toEqual([["a.pdf"], ["b.pdf"], ["c.pdf"]]);
+    // Nothing was made, so nobody knows how big it is.
+    expect(listed.map(({ output_bytes }) => output_bytes)).toEqual([null, null, null]);
+    expect(listed.map(({ error }) => error !== null)).toEqual([false, false, true]);
+    expect({ exit, told: err.match(/c\.pdf/g)?.length }).toEqual({ exit: EXIT_FAILED, told: 1 });
+    expect(await cli(`${line} --overwrite`)).toMatchObject({
+      exit: EXIT_OK,
+      out: "out/a.pdf\nout/b.pdf\nout/c.pdf\n",
+    });
+    expect(await cli("run file-info in/a.docx --dry-run")).toMatchObject({ exit: EXIT_OK, out: "" });
+    expect((await cli("convert https://a.test/x.docx --to pdf --out out --dry-run")).exit).toBe(EXIT_OK);
+    expect(api.starts).toHaveLength(1);
+  });
+
+  it("reads a record that another run is writing", async () => {
+    await put(["in/a.docx"]);
+    const held = await lock(join(dir, "run.jsonl.lock"), new AbortController().signal);
+    const line = "convert in --to pdf --out out --record run.jsonl";
+    expect((await cli(`${line} --dry-run`)).exit).toBe(EXIT_OK);
+    await held?.release();
+    expect(await readdir(dir)).toEqual(["in"]);
+  });
+
+  it("asks for each price once, and only where the formats decide it", async () => {
+    await put(["in/a.docx", "in/b.docx", "in/c.md"]);
+    const prices = () =>
+      api.requests.flatMap(({ url }) => {
+        const from = url.pathname.startsWith("/v1/tools/") && url.searchParams.get("from_format");
+        return from ? [from] : [];
+      });
+    await cli("convert in --to pdf --out out --dry-run --max-credits 9");
+    expect(prices().sort()).toEqual(["docx", "md"]);
+    api.requests.length = 0;
+    await cli("run file-info in --dry-run");
+    expect(prices()).toEqual([]);
+    const links = "https://a.test/a.md https://a.test/b.md";
+    expect((await cli(`convert ${links} --to pdf --out out --dry-run`)).err).toContain("At least 4 credits.");
+    expect(prices()).toEqual(["md"]);
+  });
+});
+
+describe("what the record says of each input", () => {
+  const inputs = async () => (await record()).map((one) => one.inputs);
+  it("a link stands there without its address, an id as it is, and a file beside it with its field", async () => {
+    await cli("convert https://a.test/a.docx --to pdf --out a.pdf --record run.jsonl");
+    expect(await inputs()).toEqual([[{ path: "a link", name: "", sha256: "" }]]);
+    await rm(join(dir, "run.jsonl"));
+    await cli("run file-info file_Ab12 --record run.jsonl");
+    expect(await inputs()).toEqual([[{ path: "file_Ab12", name: "file_Ab12", sha256: "" }]]);
+    await rm(join(dir, "run.jsonl"));
+    await put(["film.mp4", "film.srt"]);
+    await cli("run add-subtitles film.mp4 --file subtitles=film.srt --out x.mp4 --record run.jsonl");
+    expect((await inputs())[0].map(({ field, name }: { field?: string; name: string }) => [field, name])).toEqual([
+      [undefined, "film.mp4"],
+      ["subtitles", "film.srt"],
+    ]);
+  });
+
+  it("what was found behind a link, without the links in it, and nothing about a start that was refused", async () => {
+    api.facts = { format: "pdf", source: "https://a.test/secret" };
+    await cli("run file-info https://a.test/a.pdf --record run.jsonl");
+    expect((await record())[0].data).toEqual({ format: "pdf", source: "a link" });
+    await rm(join(dir, "run.jsonl"));
+    api.onStart = () => ({ status: 422, code: "unknown_option" });
+    await cli("run file-info https://a.test/b.pdf --record run.jsonl");
+    const [line] = await record();
+    expect(line).toMatchObject({ status: "failed", job_id: null, credits: null, warnings: [], outputs: [] });
+    expect("data" in line).toBe(false);
+  });
+});
+
+describe("the limit for all files together", () => {
+  it("is shared by those that work at the same time", async () => {
+    await put(["in/a.pdf", "in/b.pdf", "in/c.pdf", "in/d.pdf"]);
+    await cli("run read-statement in --out out --max-credits 8 --concurrency 2");
+    // Two at a time, so the first one gets a half, whenever it arrives.
+    expect(api.starts.map(({ options }) => Number(options.max_credits))).toContain(4);
+    expect(api.paid).toBe(4);
+  });
+});
+
+describe("--watch by itself", () => {
+  it("ends with the reason when something holds for all, and says of a kind of file only once", async () => {
+    await put(["in/a.docx", "in/1.xyz", "in/2.xyz"]);
+    const stop = new AbortController();
+    const running = cli("convert in --to pdf --out out --watch", { signal: stop.signal });
+    await vi.waitFor(async () => expect(await readdir(join(dir, "out"))).toEqual(["a.pdf"]), 5000);
+    await put(["in/b.docx", "in/3.xyz"]);
+    await vi.waitFor(async () => expect(await readdir(join(dir, "out"))).toHaveLength(2), 5000);
+    await sleep(100);
+    stop.abort();
+    expect((await running).err.match(/left out/g)).toHaveLength(1);
+    // Nobody stops this one: it ends by itself.
+    await put(["in/c.docx"]);
+    api.onCall = ({ pathname }) => (pathname === "/v1/jobs" ? { status: 404, code: "gone_for_good" } : undefined);
+    const broken = await cli("convert in --to pdf --out two --watch --max-credits 9");
+    expect({ exit: broken.exit, isTold: broken.err.includes("about gone_for_good") }).toEqual({
+      exit: EXIT_FAILED,
+      isTold: true,
+    });
   });
 });
