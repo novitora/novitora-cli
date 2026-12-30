@@ -1,0 +1,19 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.7.0",
+  "commit": "741bdbe21e84dcb99a235639047b2ca56a6eaf10",
+  "files": {
+    "novitora-1.7.0.tgz": "sha512-OxOj33Pr+iAX7l+lOAeG03n1JdRqlvJvvovQ+/0Ore+8g/nyIB2yRXOsfmqLSH1BLUb4tSbPqYx4gt0JaJKxww=="
+  },
+  "pull_requests": {
+    "24": "a version waits for our yes from outside GitHub before it goes out",
+    "27": "a request says how the calls before it ended, with a text in the README and a switch, and the newest library comes in"
+  },
+  "new_packages": [],
+  "changed_workflows": [
+    ".github/workflows/release.yml"
+  ],
+  "signed_at": "2026-12-30T12:00:37Z",
+  "key": "novitora-2026-1"
+}
