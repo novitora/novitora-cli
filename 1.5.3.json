@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.5.3",
+  "commit": "5eb1ac425d8ee914c7e0b245e01f771277556090",
+  "files": {
+    "novitora-1.5.3.tgz": "sha512-EaG7b90Jv8ASPoyciJc24Hlp75gsv7hlamnp1GAEjX6uSKWqsNZyaTiYq40wU0jLbwpxXfaIIw89oX3kk/shYg=="
+  },
+  "pull_requests": {
+    "22": "ends when the API says again and again to come back at once"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-30T02:36:39Z",
+  "key": "novitora-2026-1"
+}
