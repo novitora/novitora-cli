@@ -16,7 +16,7 @@ npx novitora convert report.docx --to pdf
 from your [API keys page](https://novitora.com/account/api-keys).
 
 The second command saves `report.pdf` next to `report.docx` and prints where it is. To keep the command on your machine,
-run `npm install --global novitora`. It needs Node.js 22.21 or later.
+run `npm install --global novitora`. It needs Node.js 22.21 or later; see [Where it runs](#where-it-runs) for the tested systems.
 
 ## Sign in
 
@@ -348,6 +348,14 @@ second part off.
 | `--max-credits <number>`           | Stop before this run spends more                                    |
 | `--record <file>`                  | Write down what is done, and leave it alone next time               |
 | `--watch`                          | Keep looking at the folder, and convert what is new                 |
+
+## Where it runs
+
+<!-- places -->
+
+Tested as it is published, with Node.js 22.21, 24 and 26 on Linux, macOS and Windows, and 24 and 26 on Alpine Linux.
+
+<!-- /places -->
 
 ## Related
 
