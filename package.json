@@ -56,7 +56,7 @@
     "release:check": "node --test \"scripts/release/*.test.mjs\" && node scripts/release/check-workflows.mjs"
   },
   "dependencies": {
-    "@novitora/sdk": "1.7.9"
+    "@novitora/sdk": "1.8.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
