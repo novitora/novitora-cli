@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Uptraff Ltd (Novitora). Licensed under the MIT License (see LICENSE).
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
+import type { NovitoraEvent } from "@novitora/sdk/node";
 import { count, duration } from "./words.js";
 
 /** What the program writes to. */
@@ -29,6 +30,8 @@ export class Progress {
   /** What it does while nothing runs, such as looking for new files. */
   idle = "";
   private jobs = 0;
+  /** The requests that went wrong and are tried again. */
+  private readonly repeats = new Set<number>();
   private isResting = false;
   /** Time in which something was at work: not while it waits for files, for a limit or for the network. */
   private worked = 0;
@@ -75,6 +78,12 @@ export class Progress {
     this.clear();
   }
 
+  /** What the library says about its work. */
+  hear(event: NovitoraEvent): void {
+    if (event.type === "retry") this.repeats.add(event.call_id);
+    else if (event.type === "call") this.repeats.delete(event.call_id);
+  }
+
   rest(isResting: boolean): void {
     this.count();
     this.isResting = isResting;
@@ -86,6 +95,7 @@ export class Progress {
     if (this.failed > 0) parts.push(`${count(this.failed)} failed`);
     if (left <= 0 && this.idle) return [...parts, this.idle].join("   ");
     parts.push(`${count(this.running)} running`);
+    if (this.repeats.size > 0) parts.push(`${count(this.repeats.size)} trying again`);
     const ended = this.done + this.failed;
     this.count();
     if (!this.isResting && ended >= ENOUGH_TO_GUESS && left > 0)

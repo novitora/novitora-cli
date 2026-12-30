@@ -11,6 +11,7 @@ import {
   NotFoundError,
   type Novitora,
   NovitoraError,
+  type NovitoraEvent,
 } from "@novitora/sdk/node";
 import { Budget, type Hold, meansOf, mostOf, type Price } from "./cost.js";
 import { inLanes, jobsNamed, type Known, thoseMaybeHere } from "./earlier.js";
@@ -80,6 +81,8 @@ export interface Context {
   pace?: Pace;
   /** What `-` stands for among the files. */
   pipe: PipedFile;
+  /** Gets every event of the client, once somebody wants them. */
+  hear?: (event: NovitoraEvent) => void;
   restore?: Restore | undefined;
   nothingFound?: ((text: string) => void) | undefined;
 }
@@ -269,7 +272,10 @@ const checkFlags = (flags: RunFlags, texts: string[]): void => {
 
 export const runTool = async (name: string, texts: string[], flags: RunFlags, context: Context): Promise<number> => {
   const { client, cwd, signal } = context;
-  const progress = new Progress(context.io);
+  // The library writes its own lines then, and one that renews itself would run into them.
+  const isLogged = context.env.NOVITORA_LOG?.trim().toLowerCase() === "debug";
+  const progress = new Progress(isLogged ? { ...context.io, width: () => undefined } : context.io);
+  context.hear = (event) => progress.hear(event);
   const io = progress.around(context.io);
   const said = new Set<string>();
   // With --watch each look finds the same again, or one file more of the same kind.

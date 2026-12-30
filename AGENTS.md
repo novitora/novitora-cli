@@ -78,6 +78,8 @@ patterns.
   it into a mail. It asks without the key, all but the one call that tries the key, and it alone asks npm.
 - **The pipe is a file on the disk** while the command runs (`src/pipe.ts`), and goes out as `stdin.<format>`: so its bytes name the
   work, and the same pipe again is not paid again.
+- **What the library does is heard, never guessed** (`onEvent` in `program.ts`): the line of progress counts the requests that
+  are tried again from it, and `NOVITORA_LOG=debug` is the library's own log. Don't write a second one.
 - **Tab asks the API** for the names, at most once a day, without the key and for three seconds at most.
 - **Paths go to the standard output, one per line,** or with `--out -` the bytes of the one result. Everything else goes
   to the standard error, so output can be piped.

@@ -42,7 +42,14 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const cli = async (line: string | string[], { key = KEY, signal }: { key?: string; signal?: AbortSignal } = {}) => {
+interface Around {
+  key?: string;
+  signal?: AbortSignal;
+  /** How wide the terminal is. */
+  width?: number;
+  env?: Record<string, string>;
+}
+const cli = async (line: string | string[], { key = KEY, signal, width, env }: Around = {}) => {
   let out = "";
   let err = "";
   const exit = await run(typeof line === "string" ? line.split(" ") : line, {
@@ -54,9 +61,9 @@ const cli = async (line: string | string[], { key = KEY, signal }: { key?: strin
       stderr: (text) => {
         err += text;
       },
-      width: () => undefined,
+      width: () => width,
     },
-    env: { NOVITORA_API_KEY: key, NOVITORA_BASE_URL: "https://api.test" },
+    env: { NOVITORA_API_KEY: key, NOVITORA_BASE_URL: "https://api.test", ...env },
     cwd: dir,
     pace: { look: 20, still: 120 },
     ...(signal ? { signal } : {}),
@@ -1009,6 +1016,53 @@ describe("how far it is", () => {
     progress.running = 8;
     expect(progress.text()).toContain("about 30 minutes left");
     progress.stop();
+  });
+
+  it("says how many requests are tried again, until each of them has ended", () => {
+    const progress = new Progress(screen());
+    Object.assign(progress, { total: 30, running: 8 });
+    const about = { run: 1, call: "POST /v1/tools/convert", host: "api.test", ms: 5 };
+    const retry = { ...about, type: "retry", attempt: 2, reason: "connection_lost", wait_ms: 1000 } as const;
+    for (const call_id of [1, 2, 2]) progress.hear({ ...retry, call_id });
+    expect(progress.text()).toBe("0 done   8 running   2 trying again   30 left");
+    for (const call_id of [1, 2, 3]) progress.hear({ ...about, type: "call", call_id, attempts: 2 });
+    expect(progress.text()).toBe("0 done   8 running   30 left");
+  });
+
+  it("hears from the library itself that a request is tried again", async () => {
+    await put(["one.docx", "two.docx"]);
+    let lost = 0;
+    const heard: string[] = [];
+    const real = Progress.prototype.hear;
+    vi.spyOn(Progress.prototype, "hear").mockImplementation(function (this: Progress, event) {
+      real.call(this, event);
+      if (event.type === "retry") heard.push(this.text());
+    });
+    const { fetch } = api;
+    vi.spyOn(api, "fetch").mockImplementation((...given: Parameters<typeof fetch>) => {
+      if (`${given[0]}`.includes("/v1/tools/convert") && given[1]?.method === "POST" && ++lost === 1)
+        throw new TypeError("fetch failed");
+      return fetch.apply(api, given);
+    });
+    const { exit } = await fast(() => cli("convert one.docx two.docx --to pdf --out out"));
+    expect(exit).toBe(0);
+    expect(heard).toHaveLength(1);
+    expect(heard[0]).toContain("1 trying again");
+  });
+
+  it("does not renew its line between the lines of the library's own log", async () => {
+    await put(["one.docx", "two.docx"]);
+    const { fetch } = api;
+    vi.spyOn(api, "fetch").mockImplementation(async (...given: Parameters<typeof fetch>) => {
+      if (given[1]?.method === "POST") await sleep(400); // the line comes four times a second
+      return fetch.apply(api, given);
+    });
+    const renews = async (out: string, env?: Record<string, string>) =>
+      (await cli(`convert one.docx two.docx --to pdf --out ${out}`, { width: 80, ...(env && { env }) })).err.includes(
+        "\u001b[2K",
+      );
+    // Windows leaves a space there: set NOVITORA_LOG=debug && novitora ...
+    expect(await Promise.all([renews("a"), renews("b", { NOVITORA_LOG: "Debug " })])).toEqual([true, false]);
   });
 
   it("renews one line on a terminal, and writes one a minute into a log", () => {
