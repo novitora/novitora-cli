@@ -26,6 +26,9 @@ export interface Program {
   input: string;
 }
 
+/** The keychain was ended before it answered, so nobody knows what it still did. */
+export class NoAnswerError extends Error {}
+
 /** Runs a program with `input`, and ends it when it takes longer than `limit` milliseconds. */
 export const runProgram = ({ file, args, input }: Program, limit: number): Promise<{ code: number; out: string }> =>
   new Promise((resolve, reject) => {
@@ -38,7 +41,7 @@ export const runProgram = ({ file, args, input }: Program, limit: number): Promi
       child.stdout.destroy();
       child.stdin.destroy();
       child.unref();
-      reject(new Error(`it did not answer within ${Math.round(limit / 1000)} seconds`));
+      reject(new NoAnswerError(`it did not answer within ${Math.round(limit / 1000)} seconds`));
     }, limit);
     let out = "";
     child.stdout.setEncoding("utf8").on("data", (text) => {

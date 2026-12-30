@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXIT_FAILED, EXIT_OK, EXIT_REFUSED, EXIT_USAGE, run } from "../src/index.js";
 import { accessOf } from "../src/sign-in/access.js";
-import { type Keychain, runProgram } from "../src/sign-in/keychain.js";
+import { type Keychain, NoAnswerError, runProgram } from "../src/sign-in/keychain.js";
 import { withLock } from "../src/sign-in/lock.js";
 import { type Send, sendOnce } from "../src/sign-in/server.js";
 import { type Profile, ProfileStore } from "../src/sign-in/store.js";
@@ -238,6 +238,8 @@ describe("novitora login", () => {
     const { mode } = await stat(join(folder(), "profiles", "default.json"));
     if (!isWindows) expect(mode & 0o777).toBe(0o600);
     expect((await cli("whoami")).exit).toBe(EXIT_OK);
+    // Nothing ever got into a keychain, so nothing can be left in one.
+    expect((await cli("logout")).err).not.toContain("keychain");
   });
 
   it("ends a keychain that hangs", async () => {
@@ -402,10 +404,14 @@ describe("novitora logout", () => {
 
   it("leaves nothing in a keychain that was away for a while", async () => {
     const works = keychain;
-    // It takes an entry, does not answer after that, and is back when the person signs out.
+    // It takes an entry, does not answer after that, and is back when the person signs out. The second time it does not
+    // even say that it took one.
+    const silent = new NoAnswerError("it did not answer within 3 seconds");
     keychain = async (ask, ...more) => {
-      if (ask === "check" || ask === "delete") throw new Error("it did not answer within 3 seconds");
-      return works(ask, ...more);
+      if (ask !== "set") throw silent;
+      await works(ask, ...more);
+      if (entries.size === 2) throw silent;
+      return null;
     };
     await cli("login");
     await cli("login");

@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { UsageError } from "../inputs.js";
 import { SignInError } from "./errors.js";
-import type { Keychain } from "./keychain.js";
+import { type Keychain, NoAnswerError } from "./keychain.js";
 import { withLock, withPatience } from "./lock.js";
 
 // One file for each profile. What is secret in it is locked with a key of its own, which lies in the system's keychain.
@@ -215,13 +215,16 @@ export class ProfileStore {
     const old = [...(await this.forget(before?.old ?? [])), ...(before?.sealed ? [before.id] : [])];
     if (useKeychain) {
       const text = key.toString("base64");
+      let isIn = false;
       try {
         await this.keychain("set", id, text);
+        isIn = true;
         if ((await this.keychain("check", id)) !== text) reason = "it did not keep what it was given";
       } catch (error) {
         reason = (error as Error).message;
+        isIn ||= error instanceof NoAnswerError;
       }
-      if (reason !== undefined) old.push(id);
+      if (reason !== undefined && isIn) old.push(id);
     }
     const kept: Profile["kept"] = useKeychain && reason === undefined ? "keychain" : "file";
     const base = {

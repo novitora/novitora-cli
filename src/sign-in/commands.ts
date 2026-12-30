@@ -146,7 +146,9 @@ const logout = async (context: SignInContext): Promise<void> => {
       trouble = (error as Error).message;
     }
     if (!(await store.remove(name)))
-      tell("The keychain did not let go of its entry “Novitora”. Nothing can be opened with it any more.");
+      tell(
+        "The keychain did not delete its entry “Novitora”, so it may still be there. Nothing can be opened with it any more.",
+      );
     // Another logout may have been first: then this one says the same.
     return kind ?? seen;
   });

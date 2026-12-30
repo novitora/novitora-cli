@@ -58,7 +58,7 @@ try {
   const who = await novitora(["whoami"]);
   must(who.code === 0 && asked > before, "what comes back is not what went in", who.said);
   const logout = await novitora(["logout"]);
-  must(logout.code === 0 && !logout.said.includes("did not let go"), "it was not deleted", logout.said);
+  must(logout.code === 0 && !logout.said.includes("may still be there"), "it was not deleted", logout.said);
   must(files().length === 0, "a file is left", logout.said);
   console.log(`check-keychain: ok on ${process.platform}, in ${Date.now() - began} ms`);
 } catch (error) {
