@@ -358,7 +358,8 @@ class Run {
     // One file alone says at once what is in the way, and whoever called decides. A folder waits, see `takeUp`.
     this.patience = { longestPause: 0, longestBreak: 0 };
     this.door = new Door(
-      () => client.tools.get(tool.name, {}, { signal, retries: false, timeout: 15_000 }),
+      // A call with the key, because a sign-in may have to be renewed first, by a server that can be away too.
+      () => client.account.get({ signal, retries: false, timeout: 15_000 }),
       this.patience,
       (text) => this.tell(text),
       progress,

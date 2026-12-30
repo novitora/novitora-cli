@@ -79,10 +79,11 @@ interface Around {
   lines?: string[];
   patience?: number;
   send?: Send;
+  limit?: number;
 }
 const cli = async (
   line: string,
-  { env, stdin = "", lines = [], patience = 20_000, send: sent = send }: Around = {},
+  { env, stdin = "", lines = [], patience = 20_000, send: sent = send, limit = 4000 }: Around = {},
 ) => {
   let out = "";
   let err = "";
@@ -106,7 +107,7 @@ const cli = async (
     },
     cwd: dir,
     lookEvery: 10,
-    signal: AbortSignal.timeout(4000),
+    signal: AbortSignal.timeout(limit),
     signIn: {
       keychain,
       send: sent,
@@ -229,10 +230,14 @@ describe("novitora login", () => {
   });
 
   it("keeps the sign-in in a file of its owner when there is no keychain, and says so", async () => {
+    let asked = 0;
     keychain = async () => {
+      asked++;
       throw new Error("this system has none that can be reached");
     };
     const { err } = await cli("login");
+    // Once and no more: one that hangs takes three seconds each time.
+    expect(asked).toBe(1);
     expect(err).toContain("default.json, which only you can read.");
     expect(err).toContain("No keychain took it: this system has none");
     const { mode } = await stat(join(folder(), "profiles", "default.json"));
@@ -339,6 +344,21 @@ describe("a sign-in that has to be renewed", () => {
     for (const name of ["a", "b", "c"]) await writeFile(join(dir, `${name}.docx`), name);
     expect((await cli("convert a.docx b.docx c.docx --to pdf", { send: away })).exit).toBe(EXIT_OK);
     expect(asked).toBe(3);
+  });
+
+  it("waits with a folder until a sign-in server that is away is back", async () => {
+    await cli("login");
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 172_800_000);
+    // The pauses between two looks, and no other time.
+    const wait = globalThis.setTimeout;
+    const quick = (go: () => void, ms?: number) => wait(go, ms === undefined || ms % 1000 || ms === 15_000 ? ms : 5);
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(quick as typeof setTimeout);
+    let asked = 0;
+    const away: Send = async (address, form) => (++asked < 14 ? { status: 503, body: {} } : send(address, form));
+    for (const name of ["a", "b"]) await writeFile(join(dir, `${name}.docx`), name);
+    const { exit, err } = await cli("convert a.docx b.docx --to pdf", { send: away, limit: 30_000 });
+    expect(err).toContain("The sign-in server does not answer. It goes on by itself");
+    expect(exit).toBe(EXIT_OK);
   });
 
   it.each([

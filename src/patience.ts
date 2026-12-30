@@ -112,21 +112,23 @@ export class Door {
 
   private async waitForNetwork(): Promise<boolean> {
     const began = Date.now();
+    let who = "The API";
     for (let tried = 0; !this.signal.aborted; tried++) {
       try {
         await this.probe();
-        if (tried > 1) this.tell("The API answers again.");
+        if (tried > 1) this.tell(`${who} answers again.`);
         return true;
       } catch (error) {
         // Whatever else it says, it is there.
         if (!isBreak(error)) return !this.signal.aborted;
+        who = error instanceof SignInError ? "The sign-in server" : "The API";
       }
       const pause = PROBES_MS[Math.min(tried, PROBES_MS.length - 1)] as number;
       if (Date.now() - began + pause > this.patience.longestBreak) {
         this.hasGivenUp = true;
         return false;
       }
-      if (tried === 1) this.tell("The API does not answer. It goes on by itself as soon as it does.");
+      if (tried === 1) this.tell(`${who} does not answer. It goes on by itself as soon as it does.`);
       await sleep(pause, this.signal);
     }
     return false;

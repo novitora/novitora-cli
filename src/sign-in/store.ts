@@ -212,10 +212,9 @@ export class ProfileStore {
     const id = `${name}-${randomUUID()}`;
     const key = randomBytes(32);
     let reason: string | undefined;
-    const old = [...(await this.forget(before?.old ?? [])), ...(before?.sealed ? [before.id] : [])];
+    let isIn = false;
     if (useKeychain) {
       const text = key.toString("base64");
-      let isIn = false;
       try {
         await this.keychain("set", id, text);
         isIn = true;
@@ -224,9 +223,15 @@ export class ProfileStore {
         reason = (error as Error).message;
         isIn ||= error instanceof NoAnswerError;
       }
-      if (reason !== undefined && isIn) old.push(id);
     }
-    const kept: Profile["kept"] = useKeychain && reason === undefined ? "keychain" : "file";
+    // One that has just failed is not asked again: each time could take as long. The next login or logout does it.
+    const works = reason === undefined;
+    const old = [
+      ...(works ? await this.forget(before?.old ?? []) : (before?.old ?? [])),
+      ...(before?.sealed ? [before.id] : []),
+      ...(isIn && !works ? [id] : []),
+    ];
+    const kept: Profile["kept"] = useKeychain && works ? "keychain" : "file";
     const base = {
       version: 1 as const,
       id,
@@ -239,10 +244,10 @@ export class ProfileStore {
     try {
       await this.write(name, kept === "keychain" ? { ...base, sealed: seal(key, id, secrets) } : { ...base, secrets });
     } catch (error) {
-      if (useKeychain) await this.keychain("delete", id).catch(() => {});
+      if (isIn) await this.keychain("delete", id).catch(() => {});
       throw error;
     }
-    await this.forget(old);
+    if (works) await this.forget(old);
     return { kept, ...(reason === undefined ? {} : { reason }) };
   }
 
