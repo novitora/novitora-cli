@@ -365,6 +365,8 @@ also a [Python library](https://pypi.org/project/novitora/).
 Questions and bugs, best with what `novitora doctor` says: [GitHub issues](https://github.com/novitora/novitora-cli/issues) or the
 [help page](https://novitora.com/docs/api/help). Security reports: see [SECURITY.md](SECURITY.md).
 
+How we test, release and support our packages: [how we test](https://novitora.com/docs/api/how-we-test).
+
 ## License
 
 [MIT](LICENSE) — see [NOTICE](NOTICE) for ownership and licence boundary details.
