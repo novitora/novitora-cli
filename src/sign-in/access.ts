@@ -3,7 +3,7 @@
 // MIT applies to this client software and its associated documentation only; the Novitora service, API, and brand remain proprietary to Uptraff Ltd (https://novitora.com/terms).
 import { UsageError } from "../inputs.js";
 import { SignInError } from "./errors.js";
-import { type Send, SignInServer } from "./server.js";
+import { type Send, SignInServer, withoutEnd } from "./server.js";
 import {
   type AppSecrets,
   DEFAULT_PROFILE,
@@ -34,8 +34,7 @@ export interface Access {
 
 /** The address that the library will use, written in one way. */
 export const apiOf = (env: Record<string, string | undefined>): string =>
-  (env.NOVITORA_BASE_URL || DEFAULT_API)
-    .replace(/\/+$/, "")
+  withoutEnd(env.NOVITORA_BASE_URL || DEFAULT_API)
     .replace(/\/v1$/, "")
     .replace(/^http:(?=\/\/([^/]+\.)?novitora\.com([:/]|$))/i, "https:");
 

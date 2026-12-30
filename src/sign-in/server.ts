@@ -102,6 +102,13 @@ const sendAgain =
     }
   };
 
+/** Without the slashes at its end. A regular expression would look at a long row of them again and again. */
+export const withoutEnd = (address: string): string => {
+  let end = address.length;
+  while (address[end - 1] === "/") end--;
+  return address.slice(0, end);
+};
+
 /** Encrypted, or on this very machine, as in a test. */
 const isSafe = (address: unknown): address is string => {
   if (typeof address !== "string" || !URL.canParse(address)) return false;
@@ -152,7 +159,7 @@ export class SignInServer {
     if (!isSafe(api)) throw wrong();
     // For an API below a path the path stands at the end, says RFC 9728.
     const { origin, pathname } = new URL(api);
-    const about = await ask(`${origin}/.well-known/oauth-protected-resource${pathname.replace(/\/+$/, "")}`);
+    const about = await ask(`${origin}/.well-known/oauth-protected-resource${withoutEnd(pathname)}`);
     const { resource, authorization_servers: servers } = about.body;
     const issuer = Array.isArray(servers) ? (servers[0] as unknown) : undefined;
     if (about.status !== 200 || typeof resource !== "string" || !isSafe(issuer)) throw none();
@@ -161,7 +168,7 @@ export class SignInServer {
     if (known !== undefined && issuer !== known)
       throw new SignInError(`${new URL(api).host} signs people in elsewhere now.`, "sign_in_ended");
     const base = new URL(issuer);
-    const path = base.pathname.replace(/\/+$/, "");
+    const path = withoutEnd(base.pathname);
     const { status, body } = await ask(`${base.origin}/.well-known/oauth-authorization-server${path}`);
     const { authorization_endpoint: authorize, token_endpoint: token, revocation_endpoint: revocation } = body;
     if (status !== 200 || body.issuer !== issuer || !isSafe(authorize) || !isSafe(token)) throw none();
