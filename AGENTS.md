@@ -16,6 +16,8 @@ patterns.
   [`novitora-test-server`](https://github.com/novitora/novitora-test-server), at the commit that stands in
   `.github/workflows/ci.yml`. When it is red, the repair belongs here. How to run it yourself: the README there. A newer commit comes
   in by a pull request that changes nothing else.
+- **CI's `Folders (windows-latest)` and `Folders (macos-latest)`** (`.github/workflows/folders.yml`) take the packed
+  package through the seven folder scenarios on Windows and macOS, at the commit that stands there.
 
 ## Rules
 
