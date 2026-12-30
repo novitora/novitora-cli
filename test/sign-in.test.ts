@@ -425,8 +425,19 @@ describe("novitora logout", () => {
 
   it("does not take the folder from a login that waits", async () => {
     await cli("login --key-stdin", { stdin: LIVE_KEY });
-    const [out, back] = await Promise.all([cli("logout"), cli("login")]);
-    expect([out.exit, back.exit, back.err]).toEqual([
+    const works = keychain;
+    let login: ReturnType<typeof cli> | undefined;
+    // The login starts while the logout holds the lock: the other way round, the logout would rightly end the new sign-in.
+    keychain = async (ask, ...more) => {
+      if (ask === "delete" && !login) {
+        login = cli("login");
+        await vi.waitFor(() => expect(server.signIns).toHaveLength(1), 4000);
+      }
+      return works(ask, ...more);
+    };
+    const out = await cli("logout");
+    const back = await login;
+    expect([out.exit, back?.exit, back?.err]).toEqual([
       EXIT_OK,
       EXIT_OK,
       expect.stringContaining("Signed in to Acme Ltd"),
