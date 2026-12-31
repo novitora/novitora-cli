@@ -1,0 +1,27 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.8.0",
+  "commit": "d9af1020252098e455e18b6510d2ed557b40b293",
+  "files": {
+    "novitora-1.8.0.tgz": "sha512-soOa1AIqLoLVsu4PZ1j2uxZ6cgu/vlNUFhB1ZhdOfxVKNNy+ZP4uC/rnL9vsRnHjkNyv/rL8lEOsVHFP7nfZWA=="
+  },
+  "pull_requests": {
+    "28": "The packed file goes through every shared scenario",
+    "29": "The folder scenarios run on Windows and macOS too",
+    "31": "The packed file is tried in every place we name",
+    "32": "Links to how we test, and says clearly which versions get fixes",
+    "33": "Takes version 1.10.0 of our Node library",
+    "34": "The line of progress counts what is tried again, and a log shows each request"
+  },
+  "new_packages": [],
+  "changed_workflows": [
+    ".github/workflows/actions.lock",
+    ".github/workflows/ci.yml",
+    ".github/workflows/everywhere.yml",
+    ".github/workflows/folders.yml",
+    ".github/workflows/release.yml"
+  ],
+  "signed_at": "2026-12-31T00:19:59Z",
+  "key": "novitora-2026-1"
+}
