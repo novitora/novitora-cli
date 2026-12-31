@@ -1,0 +1,14 @@
+{
+  "kind": "try",
+  "package": "novitora",
+  "version": "1.8.0",
+  "source": "npm",
+  "files": {
+    "novitora-1.8.0.tgz": "sha512-soOa1AIqLoLVsu4PZ1j2uxZ6cgu/vlNUFhB1ZhdOfxVKNNy+ZP4uC/rnL9vsRnHjkNyv/rL8lEOsVHFP7nfZWA=="
+  },
+  "result": "green",
+  "says": "",
+  "started_at": "2026-12-31T00:21:05Z",
+  "seconds": 8,
+  "key": "novitora-2026-1"
+}
