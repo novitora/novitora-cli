@@ -1,0 +1,16 @@
+{
+  "repository": "novitora-cli",
+  "package": "novitora",
+  "version": "1.9.0",
+  "commit": "36fd997add182083bd54715b72f7f43dc7879974",
+  "files": {
+    "novitora-1.9.0.tgz": "sha512-5OuR1BDoHfnYANDxh4hhJbsIsr5u+2wZrRO6BP9NyUNU74IAieC+TWpLl9mCiSJJJopPhFTrVVtXUj/KfyMvHg=="
+  },
+  "pull_requests": {
+    "35": "update the Node.js library to 1.11.0 for file checksum verification"
+  },
+  "new_packages": [],
+  "changed_workflows": [],
+  "signed_at": "2026-12-31T01:48:24Z",
+  "key": "novitora-2026-1"
+}
